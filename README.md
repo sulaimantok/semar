@@ -183,8 +183,14 @@ OpenStack and Proxmox providers need a **discovery** credential (purpose `discov
 | Provider | Secret fields | Grants needed for read-only inventory |
 |---|---|---|
 | OpenStack (application credential) | `application_credential_id`, `application_credential_secret`, optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
-| OpenStack (password, project-scoped) | `username`, `password`, `project_name` (or `project_id`), optional `user_domain_name` and `project_domain_name` (default `Default`), optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
+| OpenStack (password, project-scoped) | `username`, `password`, `project_name` (or `project_id`), optional `user_domain_name` (default `Default`), optional `project_domain_name` (default `Default` when `project_name` is used), optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
 | Proxmox VE | `token_id` (`user@realm!name`), `token_secret` | `PVEAuditor` on `/` |
+
+For OpenStack `discovery` credentials, use either application credential fields or password fields, not both in the same secret:
+
+- Password auth requires `project_name` or `project_id`. `user_domain_name` defaults to `Default`, and `project_domain_name` defaults to `Default` when `project_name` is used.
+- `all_projects` accepts `"true"` or `"false"` (default `"false"`). When `"false"`, Nova and Cinder list only the token's project; when `"true"`, SEMAR adds `all_tenants=1` for cross-project discovery.
+- Provider endpoints (`AuthURL`) must use `http` or `https` without embedded credentials (`user:pass@`).
 
 Self-signed Proxmox clusters are trusted by pinning the certificate's SHA-256 fingerprint (`tlsFingerprint` on the provider, from `pvenode cert info`); the pin is checked on every connection, including resumed TLS sessions.
 
