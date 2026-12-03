@@ -1,10 +1,12 @@
 package openstack
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -32,6 +34,10 @@ type fakeCloud struct {
 	noPlacement bool
 	// failCompute answers every compute call with this status.
 	failCompute int
+	// tokenProject, when non-empty, filters Nova/Cinder listings unless all_tenants=1.
+	tokenProject string
+	// authHook overrides POST /identity/v3/auth/tokens when returning a non-zero status.
+	authHook func(body map[string]any) (int, any)
 	// consoleHook answers POST /servers/{id}/remote-consoles.
 	consoleHook func(r *http.Request) (int, any)
 
@@ -40,6 +46,7 @@ type fakeCloud struct {
 	auths      atomic.Int32
 	authBodies []map[string]any
 	headers    []http.Header
+	queries    []string
 }
 
 func newFakeCloud(t *testing.T) *fakeCloud {
@@ -142,6 +149,7 @@ func paged[T any](items []T, id func(T) string, r *http.Request) []T {
 func (c *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	c.headers = append(c.headers, r.Header.Clone())
+	c.queries = append(c.queries, r.URL.RequestURI())
 	tok := c.token
 	c.mu.Unlock()
 	p := r.URL.Path
@@ -152,6 +160,14 @@ func (c *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		n := c.auths.Add(1)
 		c.mu.Lock()
 		c.authBodies = append(c.authBodies, body)
+		c.mu.Unlock()
+		if c.authHook != nil {
+			if code, resp := c.authHook(body); code != 0 {
+				writeJSON(w, code, resp)
+				return
+			}
+		}
+		c.mu.Lock()
 		c.token = "tok-" + strconv.Itoa(int(n))
 		tok = c.token
 		c.mu.Unlock()
@@ -207,9 +223,13 @@ func (c *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/compute/v2.1/os-hypervisors/detail":
 		writeJSON(w, http.StatusOK, map[string]any{"hypervisors": paged(hosts, func(h map[string]any) string { return h["id"].(string) }, r)})
 	case p == "/compute/v2.1/servers/detail":
+		allTenants := r.URL.Query().Get("all_tenants") == "1"
 		var all []map[string]any
 		for i := range c.servers {
 			s := server(i)
+			if c.tokenProject != "" && !allTenants && s["tenant_id"] != c.tokenProject {
+				continue
+			}
 			if since := r.URL.Query().Get("changes-since"); since != "" {
 				ts, _ := time.Parse(time.RFC3339, since)
 				if u, _ := time.Parse(time.RFC3339, s["updated"].(string)); u.Before(ts) {
@@ -255,12 +275,23 @@ func (c *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 			{"id": "sub-1", "network_id": "net-a", "cidr": "192.0.2.0/24"}, {"id": "sub-2", "network_id": "net-a", "cidr": "2001:db8::/64"},
 		}})
 	case p == "/volume/v3/proj-0/volumes/detail":
-		writeJSON(w, http.StatusOK, map[string]any{"volumes": []map[string]any{
+		allTenants := r.URL.Query().Get("all_tenants") == "1"
+		vols := []map[string]any{
 			{"id": "vol-1", "name": "data", "size": 100, "os-vol-tenant-attr:tenant_id": "proj-1", "attachments": []map[string]any{{"server_id": "srv-00001"}}},
-			{"id": "vol-2", "name": "spare", "size": 10, "attachments": []map[string]any{}},
-			{"id": "vol-boot", "name": "root", "size": 20, "attachments": []map[string]any{{"server_id": "srv-00005"}},
+			{"id": "vol-2", "name": "spare", "size": 10, "os-vol-tenant-attr:tenant_id": "proj-0", "attachments": []map[string]any{}},
+			{"id": "vol-boot", "name": "root", "size": 20, "os-vol-tenant-attr:tenant_id": "proj-2", "attachments": []map[string]any{{"server_id": "srv-00005"}},
 				"volume_image_metadata": map[string]string{"hw_architecture": "aarch64", "image_id": "img-gone"}},
-		}})
+		}
+		if c.tokenProject != "" && !allTenants {
+			var filtered []map[string]any
+			for _, v := range vols {
+				if v["os-vol-tenant-attr:tenant_id"] == c.tokenProject {
+					filtered = append(filtered, v)
+				}
+			}
+			vols = filtered
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"volumes": vols})
 	default:
 		c.t.Errorf("fake cloud: unexpected %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusNotFound)
@@ -384,24 +415,280 @@ func TestTokenIsReusedAndRenewedOn401(t *testing.T) {
 	}
 }
 
-func TestPasswordAuthUsesSystemScopeAndAllProjects(t *testing.T) {
+func TestProjectScopedPasswordAuth(t *testing.T) {
 	c := newFakeCloud(t)
 	c.servers = 2
-	cfg, err := ConfigFromSecret(Config{AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne"},
-		map[string]string{SecretUsername: "semar-discovery", SecretPassword: "pw"})
+
+	t.Run("ProjectNameDefaultDomains", func(t *testing.T) {
+		cfg, err := ConfigFromSecret(Config{AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne"},
+			map[string]string{SecretUsername: "semar-discovery", SecretPassword: "pw", SecretProjectName: "semar-scope"}) //nolint:gosec // G101: test fixture
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.ListVMs(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(c.authBodies[len(c.authBodies)-1])
+		s := string(body)
+		if strings.Contains(s, `"system"`) {
+			t.Fatalf("unexpected system scope in auth body: %s", s)
+		}
+		if !strings.Contains(s, `"project":{"domain":{"name":"Default"},"name":"semar-scope"}`) ||
+			!strings.Contains(s, `"user":{"domain":{"name":"Default"},"name":"semar-discovery","password":"pw"}`) {
+			t.Fatalf("auth body = %s", s)
+		}
+	})
+
+	t.Run("CustomDomainsAndProjectID", func(t *testing.T) {
+		cfg, err := ConfigFromSecret(Config{AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne"}, map[string]string{
+			SecretUsername:      "semar-discovery",
+			SecretPassword:      "pw", //nolint:gosec // G101: test fixture
+			SecretUserDomain:    "Ops",
+			SecretProjectName:   "infra",
+			SecretProjectDomain: "Cloud",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Validate(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(c.authBodies[len(c.authBodies)-1])
+		s := string(body)
+		if !strings.Contains(s, `"project":{"domain":{"name":"Cloud"},"name":"infra"}`) ||
+			!strings.Contains(s, `"user":{"domain":{"name":"Ops"}`) {
+			t.Fatalf("custom domain auth body = %s", s)
+		}
+
+		cfgID, err := ConfigFromSecret(Config{AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne"}, map[string]string{
+			SecretUsername:  "semar-discovery",
+			SecretPassword:  "pw", //nolint:gosec // G101: test fixture
+			SecretProjectID: "proj-uuid-1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dID, err := New(cfgID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dID.Validate(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		bodyID, _ := json.Marshal(c.authBodies[len(c.authBodies)-1])
+		if !strings.Contains(string(bodyID), `"project":{"id":"proj-uuid-1"}`) {
+			t.Fatalf("project_id auth body = %s", bodyID)
+		}
+	})
+}
+
+func TestAllProjectsOptionAndFiltering(t *testing.T) {
+	cases := []struct {
+		name   string
+		secret map[string]string
+		want   int
+		wantV  int
+		allReq bool
+	}{
+		{
+			name:   "PasswordDefaultSingleProject",
+			secret: map[string]string{SecretUsername: "semar", SecretPassword: "pw", SecretProjectName: "proj-0"}, //nolint:gosec // G101: test fixture
+			want:   2, wantV: 1, allReq: false,
+		},
+		{
+			name:   "PasswordExplicitFalse",
+			secret: map[string]string{SecretUsername: "semar", SecretPassword: "pw", SecretProjectName: "proj-0", SecretAllProjects: "false"}, //nolint:gosec // G101: test fixture
+			want:   2, wantV: 1, allReq: false,
+		},
+		{
+			name:   "PasswordAllProjects",
+			secret: map[string]string{SecretUsername: "semar", SecretPassword: "pw", SecretProjectName: "proj-0", SecretAllProjects: "true"}, //nolint:gosec // G101: test fixture
+			want:   6, wantV: 3, allReq: true,
+		},
+		{
+			name:   "AppCredDefaultSingleProject",
+			secret: map[string]string{SecretAppCredID: "app-id", SecretAppCredSecret: "app-secret"}, //nolint:gosec // G101: test fixture
+			want:   2, wantV: 1, allReq: false,
+		},
+		{
+			name:   "AppCredAllProjects",
+			secret: map[string]string{SecretAppCredID: "app-id", SecretAppCredSecret: "app-secret", SecretAllProjects: "true"}, //nolint:gosec // G101: test fixture
+			want:   6, wantV: 3, allReq: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newFakeCloud(t)
+			c.servers = 6
+			c.tokenProject = "proj-0"
+			cfg, err := ConfigFromSecret(Config{AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne"}, tc.secret)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vms, err := d.ListVMs(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(vms) != tc.want {
+				t.Fatalf("ListVMs() = %d VMs, want %d", len(vms), tc.want)
+			}
+			vols, err := d.ListVolumes(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(vols) != tc.wantV {
+				t.Fatalf("ListVolumes() = %d volumes, want %d", len(vols), tc.wantV)
+			}
+			var sawServerAll, sawVolAll bool
+			for _, q := range c.queries {
+				if strings.HasPrefix(q, "/compute/v2.1/servers/detail") && strings.Contains(q, "all_tenants=1") {
+					sawServerAll = true
+				}
+				if strings.HasPrefix(q, "/volume/v3/proj-0/volumes/detail") && strings.Contains(q, "all_tenants=1") {
+					sawVolAll = true
+				}
+			}
+			if sawServerAll != tc.allReq || sawVolAll != tc.allReq {
+				t.Fatalf("all_tenants=1 seen (servers=%v, volumes=%v), want %v; queries=%v", sawServerAll, sawVolAll, tc.allReq, c.queries)
+			}
+		})
+	}
+}
+
+func TestConfigAndAuthScopeErrors(t *testing.T) {
+	badSecrets := []struct {
+		name   string
+		secret map[string]string
+	}{
+		{"UnknownKeys", map[string]string{"token": "x"}},
+		{"PasswordWithoutProjectScope", map[string]string{SecretUsername: "semar", SecretPassword: "pw"}}, //nolint:gosec // G101: test fixture
+		{"MissingPassword", map[string]string{SecretUsername: "semar", SecretProjectName: "proj-0"}},
+		{"MissingUsername", map[string]string{SecretPassword: "pw", SecretProjectName: "proj-0"}}, //nolint:gosec // G101: test fixture
+		{"MissingAppCredSecret", map[string]string{SecretAppCredID: "id"}},
+		{"MissingAppCredID", map[string]string{SecretAppCredSecret: "sec"}},                                                                                           //nolint:gosec // G101: test fixture
+		{"MixedAuthModes", map[string]string{SecretAppCredID: "id", SecretAppCredSecret: "sec", SecretUsername: "u", SecretPassword: "p", SecretProjectName: "proj"}}, //nolint:gosec // G101: test fixture
+		{"InvalidAllProjects", map[string]string{SecretAppCredID: "id", SecretAppCredSecret: "sec", SecretAllProjects: "maybe"}},                                      //nolint:gosec // G101: test fixture
+	}
+	for _, tc := range badSecrets {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ConfigFromSecret(Config{}, tc.secret); !errors.Is(err, contract.ErrUnauthorized) {
+				t.Fatalf("ConfigFromSecret(%s) = %v, want ErrUnauthorized", tc.name, err)
+			}
+		})
+	}
+
+	if _, err := New(Config{AuthURL: "https://keystone.example.com/v3", Username: "u", Password: "p"}); !errors.Is(err, contract.ErrUnauthorized) {
+		t.Fatalf("New without project scope = %v, want ErrUnauthorized", err)
+	}
+	if _, err := New(Config{AuthURL: "https://user:pass@keystone.example.com/v3", ApplicationCredentialID: "id", ApplicationCredentialSecret: "sec"}); !errors.Is(err, contract.ErrUnauthorized) {
+		t.Fatalf("New with userinfo in AuthURL = %v, want ErrUnauthorized", err)
+	}
+
+	t.Run("KeystoneScopeAndAuthRejections", func(t *testing.T) {
+		for status, want := range map[int]error{
+			http.StatusUnauthorized: contract.ErrUnauthorized,
+			http.StatusForbidden:    contract.ErrUnauthorized,
+			http.StatusBadRequest:   contract.ErrUnavailable,
+		} {
+			c := newFakeCloud(t)
+			c.authHook = func(map[string]any) (int, any) {
+				return status, map[string]any{"error": map[string]any{"message": "scope rejected"}}
+			}
+			d, err := New(Config{
+				AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne",
+				Username: "semar", Password: "pw", ProjectName: "bad-project",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.Validate(context.Background()); !errors.Is(err, want) {
+				t.Fatalf("keystone %d: %v, want %v", status, err, want)
+			}
+		}
+	})
+}
+
+func TestNoSecretOrTokenLeakage(t *testing.T) {
+	const (
+		secretPass = "super-secret-password-987" //nolint:gosec // G101: test fixture
+		secretApp  = "super-secret-appcred-654"  //nolint:gosec // G101: test fixture
+		urlSecret  = "url-embedded-secret-321"   //nolint:gosec // G101: test fixture
+	)
+	checkSafe := func(t *testing.T, label, text string, forbidden ...string) {
+		t.Helper()
+		for _, f := range forbidden {
+			if f != "" && strings.Contains(text, f) {
+				t.Fatalf("%s leaked sensitive value %q: %s", label, f, text)
+			}
+		}
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	if _, err := ConfigFromSecret(Config{}, map[string]string{
+		SecretUsername: "semar", SecretPassword: secretPass, SecretAllProjects: secretPass,
+	}); err == nil {
+		t.Fatal("expected invalid all_projects error")
+	} else {
+		checkSafe(t, "ConfigFromSecret invalid all_projects", err.Error(), secretPass)
+	}
+
+	if _, err := New(Config{
+		AuthURL:                 "https://semar:" + urlSecret + "@keystone.example.com/v3",
+		ApplicationCredentialID: "id", ApplicationCredentialSecret: secretApp,
+	}); err == nil {
+		t.Fatal("expected AuthURL userinfo error")
+	} else {
+		checkSafe(t, "New userinfo", err.Error(), urlSecret, secretApp)
+	}
+
+	c := newFakeCloud(t)
+	c.authHook = func(map[string]any) (int, any) {
+		return http.StatusUnauthorized, map[string]any{"error": map[string]any{"message": "The request you have made requires authentication."}}
+	}
+	cfg := Config{
+		AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne",
+		Username: "semar", Password: secretPass, ProjectName: "proj-0", AllProjects: true,
+	}
+	logger.Info("driver config", slog.Any("cfg", cfg), slog.String("fmt", fmt.Sprintf("%+v", cfg)))
+	checkSafe(t, "logged Config", logBuf.String(), secretPass)
+
+	d, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, _ := New(cfg)
-	if _, err := d.ListVMs(context.Background()); err != nil {
-		t.Fatal(err)
+	if _, err := d.Validate(context.Background()); err == nil {
+		t.Fatal("expected auth failure")
+	} else {
+		logger.Warn("validate failed", slog.Any("error", err))
+		checkSafe(t, "Keystone 401", err.Error()+logBuf.String(), secretPass)
 	}
-	body, _ := json.Marshal(c.authBodies[0])
-	if !strings.Contains(string(body), `"system":{"all":true}`) || !strings.Contains(string(body), `"name":"Default"`) {
-		t.Fatalf("auth body = %s", body)
-	}
-	if _, err := ConfigFromSecret(Config{}, map[string]string{"token": "x"}); !errors.Is(err, contract.ErrUnauthorized) {
-		t.Fatalf("incomplete secret: %v", err)
+
+	c2 := newFakeCloud(t)
+	c2.failCompute = http.StatusForbidden
+	d2 := c2.driver(t, func(cfg *Config) {
+		cfg.ApplicationCredentialSecret = secretApp
+		cfg.AllProjects = true
+	})
+	if _, err := d2.ListVMs(context.Background()); err == nil {
+		t.Fatal("expected compute 403")
+	} else {
+		logger.Warn("list VMs failed", slog.Any("error", err))
+		checkSafe(t, "Nova 403", err.Error()+logBuf.String(), secretApp, "tok-1")
 	}
 }
 

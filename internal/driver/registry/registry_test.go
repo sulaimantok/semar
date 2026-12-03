@@ -49,10 +49,12 @@ func TestResolver(t *testing.T) {
 	ctx := context.Background()
 	rotated := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	secrets := map[string]string{
-		"os":  `{"application_credential_id":"id","application_credential_secret":"s"}`,
-		"pve": `{"token_id":"semar@pve!discovery","token_secret":"s"}`,
-		"bad": `{"token":"x"}`,
-		"raw": `not json`,
+		"os":          `{"application_credential_id":"id","application_credential_secret":"s"}`,
+		"os-pw":       `{"username":"semar","password":"pw","project_name":"discovery","all_projects":"true"}`,
+		"os-unscoped": `{"username":"semar","password":"pw"}`,
+		"pve":         `{"token_id":"semar@pve!discovery","token_secret":"s"}`,
+		"bad":         `{"token":"x"}`,
+		"raw":         `not json`,
 	}
 	r := &Resolver{Secrets: noSecrets{}, Credentials: openerFunc(func(id string) (model.ProviderCredential, []byte, error) {
 		s, ok := secrets[id]
@@ -74,6 +76,12 @@ func TestResolver(t *testing.T) {
 	rotated = rotated.Add(time.Hour)
 	if d3, _ := r.Driver(ctx, osP); d3 == d1 {
 		t.Fatal("driver reused after the credential rotated")
+	}
+	if d, err := r.Driver(ctx, model.Provider{ID: "os-pw", Type: contract.ProviderOpenStack, Endpoints: []string{"https://keystone.example.com/v3"}, RegionName: "RegionOne"}); err != nil || d.Type() != contract.ProviderOpenStack {
+		t.Fatalf("openstack password: %v, %v", d, err)
+	}
+	if _, err := r.Driver(ctx, model.Provider{ID: "os-unscoped", Type: contract.ProviderOpenStack, Endpoints: []string{"https://keystone.example.com/v3"}, RegionName: "RegionOne"}); !errors.Is(err, contract.ErrUnauthorized) || errors.Is(err, ErrNoCredential) {
+		t.Fatalf("openstack unscoped password: %v, want ErrUnauthorized", err)
 	}
 	if d, err := r.Driver(ctx, pveP); err != nil || d.Type() != contract.ProviderProxmox {
 		t.Fatalf("proxmox: %v, %v", d, err)

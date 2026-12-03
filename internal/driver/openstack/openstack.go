@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,14 +34,35 @@ type Config struct {
 	// Application credential (project-scoped): the default for discovery.
 	ApplicationCredentialID     string
 	ApplicationCredentialSecret string
-	// Password authentication with a system-scoped token, for a reader
-	// service user that lists every project's resources.
-	Username       string
-	Password       string
-	UserDomainName string
+	// Password authentication with a project-scoped token.
+	Username          string
+	Password          string
+	UserDomainName    string
+	ProjectID         string
+	ProjectName       string
+	ProjectDomainName string
+	// AllProjects requests cross-project listings (all_tenants=1 on Nova
+	// and Cinder) instead of scoping listings to the token's project.
+	AllProjects bool
 
 	HTTPClient *http.Client
 	Now        func() time.Time
+}
+
+// LogValue implements slog.LogValuer without exposing credentials.
+func (c Config) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("auth_url", c.AuthURL),
+		slog.String("region", c.Region),
+		slog.String("interface", c.Interface),
+		slog.Bool("all_projects", c.AllProjects),
+	)
+}
+
+// String implements fmt.Stringer without exposing credentials.
+func (c Config) String() string {
+	return fmt.Sprintf("openstack.Config{AuthURL:%q Region:%q Interface:%q AllProjects:%t}",
+		c.AuthURL, c.Region, c.Interface, c.AllProjects)
 }
 
 // Secret field names accepted in a provider credential.
@@ -49,24 +72,67 @@ const (
 	SecretUsername      = "username"
 	SecretPassword      = "password"
 	SecretUserDomain    = "user_domain_name"
+	SecretProjectID     = "project_id"
+	SecretProjectName   = "project_name"
+	SecretProjectDomain = "project_domain_name"
+	SecretAllProjects   = "all_projects"
 )
 
 // ConfigFromSecret fills the credential fields of cfg from a stored secret.
 func ConfigFromSecret(cfg Config, secret map[string]string) (Config, error) {
-	switch {
-	case secret[SecretAppCredID] != "" && secret[SecretAppCredSecret] != "":
+	if raw, ok := secret[SecretAllProjects]; ok && strings.TrimSpace(raw) != "" {
+		v, err := strconv.ParseBool(strings.TrimSpace(raw))
+		if err != nil {
+			return cfg, fmt.Errorf("%w: invalid %s value (want true or false)", contract.ErrUnauthorized, SecretAllProjects)
+		}
+		cfg.AllProjects = v
+	}
+	if secret[SecretAppCredID] != "" || secret[SecretAppCredSecret] != "" {
 		cfg.ApplicationCredentialID, cfg.ApplicationCredentialSecret = secret[SecretAppCredID], secret[SecretAppCredSecret]
-	case secret[SecretUsername] != "" && secret[SecretPassword] != "":
+	}
+	if secret[SecretUsername] != "" || secret[SecretPassword] != "" {
 		cfg.Username, cfg.Password = secret[SecretUsername], secret[SecretPassword]
 		cfg.UserDomainName = secret[SecretUserDomain]
+		cfg.ProjectID = secret[SecretProjectID]
+		cfg.ProjectName = secret[SecretProjectName]
+		cfg.ProjectDomainName = secret[SecretProjectDomain]
+	}
+	return normalizeAndValidateAuth(cfg)
+}
+
+func normalizeAndValidateAuth(cfg Config) (Config, error) {
+	hasAppCred := cfg.ApplicationCredentialID != "" || cfg.ApplicationCredentialSecret != ""
+	hasPassword := cfg.Username != "" || cfg.Password != ""
+	switch {
+	case hasAppCred && hasPassword:
+		return cfg, fmt.Errorf("%w: OpenStack credential must use either application credentials or password auth, not both",
+			contract.ErrUnauthorized)
+	case hasAppCred:
+		if cfg.ApplicationCredentialID == "" || cfg.ApplicationCredentialSecret == "" {
+			return cfg, fmt.Errorf("%w: OpenStack application credential needs %s and %s",
+				contract.ErrUnauthorized, SecretAppCredID, SecretAppCredSecret)
+		}
+		return cfg, nil
+	case hasPassword:
+		if cfg.Username == "" || cfg.Password == "" {
+			return cfg, fmt.Errorf("%w: OpenStack password credential needs %s and %s",
+				contract.ErrUnauthorized, SecretUsername, SecretPassword)
+		}
+		if cfg.ProjectID == "" && cfg.ProjectName == "" {
+			return cfg, fmt.Errorf("%w: OpenStack password credential needs project scope (%s or %s)",
+				contract.ErrUnauthorized, SecretProjectName, SecretProjectID)
+		}
 		if cfg.UserDomainName == "" {
 			cfg.UserDomainName = "Default"
 		}
+		if cfg.ProjectID == "" && cfg.ProjectDomainName == "" {
+			cfg.ProjectDomainName = "Default"
+		}
+		return cfg, nil
 	default:
-		return cfg, fmt.Errorf("%w: OpenStack credential needs %s/%s or %s/%s",
-			contract.ErrUnauthorized, SecretAppCredID, SecretAppCredSecret, SecretUsername, SecretPassword)
+		return cfg, fmt.Errorf("%w: OpenStack credential needs %s/%s or %s/%s with %s",
+			contract.ErrUnauthorized, SecretAppCredID, SecretAppCredSecret, SecretUsername, SecretPassword, SecretProjectName)
 	}
-	return cfg, nil
 }
 
 // Microversion bounds. 2.53 gives hypervisor UUIDs (= Placement resource
@@ -109,11 +175,20 @@ func New(cfg Config) (*Driver, error) {
 	if cfg.AuthURL == "" {
 		return nil, errors.New("openstack: AuthURL is required")
 	}
+	u, err := url.Parse(cfg.AuthURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, errors.New("openstack: AuthURL must be an http(s) URL")
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: openstack: AuthURL must not embed credentials", contract.ErrUnauthorized)
+	}
+	if cfg, err = normalizeAndValidateAuth(cfg); err != nil {
+		return nil, err
+	}
 	if cfg.Interface == "" {
 		cfg.Interface = "public"
 	}
 	if cfg.HTTPClient == nil {
-		var err error
 		if cfg.HTTPClient, err = httpx.Client(30*time.Second, ""); err != nil {
 			return nil, err
 		}
@@ -179,21 +254,28 @@ func (d *Driver) authBody() any {
 			},
 		}}}
 	}
+	project := map[string]any{}
+	if d.cfg.ProjectID != "" {
+		project["id"] = d.cfg.ProjectID
+	} else {
+		project["name"] = d.cfg.ProjectName
+		project["domain"] = map[string]string{"name": d.cfg.ProjectDomainName}
+	}
 	return map[string]any{"auth": map[string]any{
 		"identity": map[string]any{
 			"methods": []string{"password"},
 			"password": map[string]any{"user": map[string]any{
-				"name": d.cfg.Username, "password": d.cfg.Password,
-				"domain": map[string]string{"name": d.cfg.UserDomainName},
+				"name":     d.cfg.Username,
+				"password": d.cfg.Password,
+				"domain":   map[string]string{"name": d.cfg.UserDomainName},
 			}},
 		},
-		"scope": map[string]any{"system": map[string]bool{"all": true}},
+		"scope": map[string]any{"project": project},
 	}}
 }
 
-// allProjects reports whether listings span every project. Only a
-// system-scoped token may; an application credential sees its project.
-func (d *Driver) allProjects() bool { return d.cfg.ApplicationCredentialID == "" }
+// allProjects reports whether Nova and Cinder listings span every project.
+func (d *Driver) allProjects() bool { return d.cfg.AllProjects }
 
 func (d *Driver) authenticate(ctx context.Context) (*token, error) {
 	var out authResponse

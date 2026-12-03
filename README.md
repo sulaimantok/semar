@@ -23,7 +23,7 @@
 | OpenAPI contract | `api/openapi.yaml` | Source of truth for the frontend ↔ backend contract |
 | Driver contract | `internal/driver/contract` | Provider-neutral model + read-only `CloudDriver` interface |
 | Contract test suite | `internal/driver/contracttest` | Run by every driver on each PR (OpenStack and Proxmox against in-process API fakes); lab runs come next |
-| OpenStack driver | `internal/driver/openstack` | Keystone v3 (application credential, or system-scoped reader user), Nova with per-call microversions, capacity from Placement, Glance, Neutron, Cinder; plain `net/http` |
+| OpenStack driver | `internal/driver/openstack` | Keystone v3 (application credential or project-scoped password auth), Nova with per-call microversions, capacity from Placement, Glance, Neutron, Cinder; plain `net/http` |
 | Proxmox driver | `internal/driver/proxmox` | API token, one `/cluster/resources` call, node failover, guest-agent IPs, TLS certificate pinning for self-signed clusters |
 | Driver registry | `internal/driver/registry` | Builds a provider's driver from its discovery credential; shared by worker and API |
 | Fake Driver | `internal/driver/fake` | Deterministic inventory + fault injection (latency, error rate, fail-next) |
@@ -182,8 +182,8 @@ OpenStack and Proxmox providers need a **discovery** credential (purpose `discov
 
 | Provider | Secret fields | Grants needed for read-only inventory |
 |---|---|---|
-| OpenStack | `application_credential_id`, `application_credential_secret` — lists the credential's own project | `reader` on the project |
-| OpenStack (all projects) | `username`, `password`, optional `user_domain_name` (default `Default`) — system-scoped token | `reader` with system scope |
+| OpenStack (application credential) | `application_credential_id`, `application_credential_secret`, optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
+| OpenStack (password, project-scoped) | `username`, `password`, `project_name` (or `project_id`), optional `user_domain_name` and `project_domain_name` (default `Default`), optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
 | Proxmox VE | `token_id` (`user@realm!name`), `token_secret` | `PVEAuditor` on `/` |
 
 Self-signed Proxmox clusters are trusted by pinning the certificate's SHA-256 fingerprint (`tlsFingerprint` on the provider, from `pvenode cert info`); the pin is checked on every connection, including resumed TLS sessions.
