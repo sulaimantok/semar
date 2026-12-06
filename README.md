@@ -26,12 +26,13 @@
 | OpenStack driver | `internal/driver/openstack` | Keystone v3 (application credential or project-scoped password auth), Nova with per-call microversions, capacity from Placement, Glance, Neutron, Cinder; plain `net/http` |
 | Proxmox driver | `internal/driver/proxmox` | API token, one `/cluster/resources` call, node failover, guest-agent IPs, TLS certificate pinning for self-signed clusters |
 | Driver registry | `internal/driver/registry` | Builds a provider's driver from its discovery credential; shared by worker and API |
+| Lab verification harness | `cmd/semar-labcheck`, `internal/labcheck` | Read-only pre-release verification CLI for OpenStack and Proxmox VE labs (`make lab-verify`) |
 | Fake Driver | `internal/driver/fake` | Deterministic inventory + fault injection (latency, error rate, fail-next) |
 | Web UI | `web/` | React + Vite + TypeScript + Tailwind; sign-in, global Site/Project filter, Overview (API status, capacity), Compute (VM list and detail), Settings (providers, sites, projects, mappings, credentials); module-based layout, API types generated from the spec (see `web/README.md`) |
 | Store | `internal/store`, `internal/model`, `internal/secret` | PostgreSQL (pgx) with embedded goose migrations: sites, projects, providers, project mappings, users, sessions, role bindings, append-only hash-chained audit log, inventory cache with change history and sync status; credentials sealed with envelope encryption (ADR-0004) |
 | Lite profile | `deploy/compose/` | PostgreSQL + Temporal + UI + SEMAR (development only) |
 | ADRs & spikes | `docs/adr/`, `docs/spikes/` | ADR-0001 … ADR-0007, spike S4 |
-| Runbooks | `docs/runbooks/` | Database roles, key rotation, break-glass, backup and restore |
+| Runbooks | `docs/runbooks/` | Database roles, key rotation, break-glass, backup and restore, [lab verification](docs/runbooks/lab-verification.md) |
 | Console proxy | `internal/console`, `internal/api/console.go` | WebSocket bridge to provider consoles: RFB auth relay, Proxmox termproxy framing, limits, audit |
 | Audit streaming | `internal/auditsink` | Signed, ordered, at-least-once delivery of the audit log to a webhook |
 | Metrics | `internal/metrics` | Prometheus text exposition for API and worker (no client library) |
@@ -44,7 +45,8 @@ Prerequisites: Go 1.26+, `golangci-lint` v2, Docker Buildx (optional).
 make test      # go test -race (database tests need SEMAR_TEST_DATABASE_URL, see below)
 make lint      # golangci-lint
 make generate  # regenerate internal/api/gen from api/openapi.yaml
-make build     # bin/semar-api, bin/semar-worker
+make build     # bin/semar-api, bin/semar-worker, bin/semar-labcheck
+make lab-verify # read-only OpenStack / Proxmox VE lab checks (docs/runbooks/lab-verification.md)
 make run-api   # listens on :8080 (needs SEMAR_DATABASE_URL)
 make image     # multi-arch image for linux/amd64 + linux/arm64
 ```
@@ -194,7 +196,7 @@ For OpenStack `discovery` credentials, use either application credential fields 
 
 Self-signed Proxmox clusters are trusted by pinning the certificate's SHA-256 fingerprint (`tlsFingerprint` on the provider, from `pvenode cert info`); the pin is checked on every connection, including resumed TLS sessions.
 
-The drivers are verified against in-process fakes of the provider APIs (`go test ./internal/driver/...`); verification against real OpenStack and Proxmox labs is still pending.
+The drivers are verified against in-process fakes of the provider APIs (`go test ./internal/driver/...`); verification against real OpenStack and Proxmox labs uses `make lab-verify` (see [docs/runbooks/lab-verification.md](docs/runbooks/lab-verification.md)).
 
 ### Consoles
 
