@@ -60,6 +60,27 @@ func (e CredentialPurpose) Valid() bool {
 	}
 }
 
+// Defines values for PowerAction.
+const (
+	Reboot PowerAction = "reboot"
+	Start  PowerAction = "start"
+	Stop   PowerAction = "stop"
+)
+
+// Valid indicates whether the value is a known member of the PowerAction enum.
+func (e PowerAction) Valid() bool {
+	switch e {
+	case Reboot:
+		return true
+	case Start:
+		return true
+	case Stop:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProviderType.
 const (
 	Fake      ProviderType = "fake"
@@ -313,6 +334,14 @@ type LoginRequest struct {
 type Me struct {
 	Roles    []RoleBinding `json:"roles"`
 	Username string        `json:"username"`
+}
+
+// PowerAction defines model for PowerAction.
+type PowerAction string
+
+// PowerActionRequest defines model for PowerActionRequest.
+type PowerActionRequest struct {
+	Action PowerAction `json:"action"`
 }
 
 // Problem defines model for Problem.
@@ -589,6 +618,18 @@ type VMCapacity struct {
 	Vcpus int64 `json:"vcpus"`
 }
 
+// VMPowerResult defines model for VMPowerResult.
+type VMPowerResult struct {
+	Action     PowerAction `json:"action"`
+	Changed    bool        `json:"changed"`
+	ExternalId string      `json:"externalId"`
+
+	// ProviderId Examples: os-jkt
+	ProviderId EntityId  `json:"providerId"`
+	Status     string    `json:"status"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
 // VersionInfo defines model for VersionInfo.
 type VersionInfo struct {
 	Commit    string `json:"commit"`
@@ -663,6 +704,9 @@ type CreateConsoleSessionJSONRequestBody = ConsoleRequest
 
 // CreateSiteJSONRequestBody defines body for CreateSite for application/json ContentType.
 type CreateSiteJSONRequestBody = SiteCreate
+
+// PowerVMJSONRequestBody defines body for PowerVM for application/json ContentType.
+type PowerVMJSONRequestBody = PowerActionRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -744,6 +788,9 @@ type ServerInterface interface {
 	// GetVersion Build information
 	// (GET /api/v1/version)
 	GetVersion(w http.ResponseWriter, r *http.Request)
+	// PowerVM Execute a power lifecycle action on a VM
+	// (POST /api/v1/vms/{id}/power)
+	PowerVM(w http.ResponseWriter, r *http.Request, id string)
 	// GetHealthz Liveness probe
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
@@ -1522,6 +1569,32 @@ func (siw *ServerInterfaceWrapper) GetVersion(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// PowerVM operation middleware
+func (siw *ServerInterfaceWrapper) PowerVM(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PowerVM(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetHealthz operation middleware
 func (siw *ServerInterfaceWrapper) GetHealthz(w http.ResponseWriter, r *http.Request) {
 
@@ -1696,6 +1769,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/resources", wrapper.ListResources)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/resources/{providerId}/{kind}/{externalId}", wrapper.GetResource)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/resources/{providerId}/vm/{externalId}/console", wrapper.CreateConsoleSession)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/vms/{id}/power", wrapper.PowerVM)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/capacity", wrapper.GetCapacity)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/providers/{providerId}/sync-status", wrapper.GetProviderSyncStatus)
 
@@ -2717,6 +2791,46 @@ func (response GetVersiondefaultApplicationProblemPlusJSONResponse) VisitGetVers
 	return err
 }
 
+type PowerVMRequestObject struct {
+	Id   string `json:"id"`
+	Body *PowerVMJSONRequestBody
+}
+
+type PowerVMResponseObject interface {
+	VisitPowerVMResponse(w http.ResponseWriter) error
+}
+
+type PowerVM200JSONResponse VMPowerResult
+
+func (response PowerVM200JSONResponse) VisitPowerVMResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PowerVMdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PowerVMdefaultApplicationProblemPlusJSONResponse) VisitPowerVMResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetHealthzRequestObject struct {
 }
 
@@ -2855,6 +2969,9 @@ type StrictServerInterface interface {
 	// GetVersion Build information
 	// (GET /api/v1/version)
 	GetVersion(ctx context.Context, request GetVersionRequestObject) (GetVersionResponseObject, error)
+	// PowerVM Execute a power lifecycle action on a VM
+	// (POST /api/v1/vms/{id}/power)
+	PowerVM(ctx context.Context, request PowerVMRequestObject) (PowerVMResponseObject, error)
 	// GetHealthz Liveness probe
 	// (GET /healthz)
 	GetHealthz(ctx context.Context, request GetHealthzRequestObject) (GetHealthzResponseObject, error)
@@ -3620,6 +3737,39 @@ func (sh *strictHandler) GetVersion(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetVersionResponseObject); ok {
 		if err := validResponse.VisitGetVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PowerVM operation middleware
+func (sh *strictHandler) PowerVM(w http.ResponseWriter, r *http.Request, id string) {
+	var request PowerVMRequestObject
+
+	request.Id = id
+
+	var body PowerVMJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PowerVM(ctx, request.(PowerVMRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PowerVM")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PowerVMResponseObject); ok {
+		if err := validResponse.VisitPowerVMResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

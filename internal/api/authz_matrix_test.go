@@ -40,6 +40,7 @@ var matrixRequests = []struct {
 	// the operation; visibility itself is checked in the inventory tests.
 	{"GetResource", matrixRequest{"GET", "/api/v1/resources/pve-lab/vm/p1", ""}},
 	{"CreateConsoleSession", matrixRequest{"POST", "/api/v1/resources/pve-lab/vm/p1/console", `{"kind":"vnc"}`}},
+	{"PowerVM", matrixRequest{"POST", "/api/v1/vms/pve-lab:p1/power", `{"action":"start"}`}},
 	{"GetProviderSyncStatus", matrixRequest{"GET", "/api/v1/providers/pve-lab/sync-status", ""}},
 	{"ListCredentials", matrixRequest{"GET", "/api/v1/providers/pve-lab/credentials", ""}},
 	{"CreateSite", matrixRequest{"POST", "/api/v1/sites", `{"id":"site-m","name":"Matrix"}`}},
@@ -77,6 +78,30 @@ var roleChecked = map[string]func(bindings []auth.RoleBinding, globalAdmin bool)
 		switch {
 		case operates:
 			return http.StatusCreated
+		case sees:
+			return http.StatusForbidden
+		default:
+			return http.StatusNotFound
+		}
+	},
+	// pve-lab is a Proxmox provider (unsupported for PowerDriver in Phase 2 v1),
+	// so callers with vm:power covering p1 receive 501, viewers get 403, and
+	// callers without visibility get 404.
+	"PowerVM": func(bs []auth.RoleBinding, globalAdmin bool) int {
+		if globalAdmin {
+			return http.StatusNotImplemented
+		}
+		sees, operates := false, false
+		for _, b := range bs {
+			covers := (b.ProjectID == "" || b.ProjectID == "payment") && (b.ProviderID == "" || b.ProviderID == "pve-lab")
+			if covers {
+				sees = true
+				operates = operates || b.Role.Allows(auth.PermVMPower)
+			}
+		}
+		switch {
+		case operates:
+			return http.StatusNotImplemented
 		case sees:
 			return http.StatusForbidden
 		default:

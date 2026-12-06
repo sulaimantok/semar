@@ -166,3 +166,30 @@ func TestUnreadableCredential(t *testing.T) {
 		t.Fatalf("decrypt failure: %v", err)
 	}
 }
+
+func TestPowerDriver(t *testing.T) {
+	ctx := context.Background()
+	r := &Resolver{}
+
+	fakeP := model.Provider{ID: "fake-p", Type: contract.ProviderFake}
+	d1, err := r.PowerDriver(ctx, fakeP, "")
+	if err != nil {
+		t.Fatalf("fake PowerDriver: %v", err)
+	}
+	if _, ok := contract.SupportsPower(d1); !ok {
+		t.Fatal("fake driver does not advertise/implement PowerDriver")
+	}
+	d2, err := r.PowerDriver(ctx, fakeP, "")
+	if err != nil || d1 != d2 {
+		t.Fatalf("fake driver not reused across PowerDriver calls: %v, same=%v", err, d1 == d2)
+	}
+
+	for _, typ := range []contract.ProviderType{contract.ProviderOpenStack, contract.ProviderProxmox} {
+		if _, err := r.PowerDriver(ctx, model.Provider{ID: "x", Type: typ}, ""); !errors.Is(err, contract.ErrPowerUnsupported) {
+			t.Fatalf("%s: got %v, want ErrPowerUnsupported", typ, err)
+		}
+	}
+	if _, err := r.PowerDriver(ctx, model.Provider{ID: "u", Type: "vmware"}, ""); !errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("unknown type: got %v, want ErrNotImplemented", err)
+	}
+}

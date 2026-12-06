@@ -40,3 +40,50 @@ func TestIsRetryable(t *testing.T) {
 		}
 	}
 }
+
+type stubReadOnlyDriver struct{ caps Capabilities }
+
+func (s stubReadOnlyDriver) Type() ProviderType         { return ProviderFake }
+func (s stubReadOnlyDriver) Capabilities() Capabilities { return s.caps }
+func (s stubReadOnlyDriver) Validate(context.Context) (ProviderInfo, error) {
+	return ProviderInfo{}, nil
+}
+func (s stubReadOnlyDriver) ListHypervisors(context.Context) ([]HypervisorNode, error) {
+	return nil, nil
+}
+func (s stubReadOnlyDriver) ListVMs(context.Context) ([]VirtualMachine, error)      { return nil, nil }
+func (s stubReadOnlyDriver) ListImages(context.Context) ([]MachineImage, error)     { return nil, nil }
+func (s stubReadOnlyDriver) ListNetworks(context.Context) ([]VirtualNetwork, error) { return nil, nil }
+func (s stubReadOnlyDriver) ListVolumes(context.Context) ([]Volume, error)          { return nil, nil }
+
+type stubPowerDriver struct{ stubReadOnlyDriver }
+
+func (stubPowerDriver) PowerAction(context.Context, string, PowerAction) (PowerResult, error) {
+	return PowerResult{}, nil
+}
+
+func TestPowerActionValidAndSupportsPower(t *testing.T) {
+	for _, a := range []PowerAction{PowerStart, PowerStop, PowerReboot} {
+		if !a.Valid() {
+			t.Errorf("PowerAction(%q).Valid() = false, want true", a)
+		}
+	}
+	for _, a := range []PowerAction{"", "reset", "START"} {
+		if a.Valid() {
+			t.Errorf("PowerAction(%q).Valid() = true, want false", a)
+		}
+	}
+
+	if _, ok := SupportsPower(nil); ok {
+		t.Error("SupportsPower(nil) = true, want false")
+	}
+	if _, ok := SupportsPower(stubReadOnlyDriver{caps: Capabilities{PowerOperations: true}}); ok {
+		t.Error("SupportsPower(read-only driver claiming PowerOperations) = true, want false")
+	}
+	if _, ok := SupportsPower(stubPowerDriver{stubReadOnlyDriver{caps: Capabilities{PowerOperations: false}}}); ok {
+		t.Error("SupportsPower(PowerDriver without capability flag) = true, want false")
+	}
+	if pd, ok := SupportsPower(stubPowerDriver{stubReadOnlyDriver{caps: Capabilities{PowerOperations: true}}}); !ok || pd == nil {
+		t.Error("SupportsPower(valid PowerDriver) = false, want true")
+	}
+}
