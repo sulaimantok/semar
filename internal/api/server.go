@@ -61,6 +61,9 @@ type Options struct {
 	PowerDrivers PowerDriverFactory
 	// PowerTimeout bounds one VM power action call. Defaults to 30s.
 	PowerTimeout time.Duration
+	// EnableProviderPower opts into OpenStack and Proxmox PowerDriver calls
+	// on the default registry.Resolver (default false).
+	EnableProviderPower bool
 	// ConsoleTokens stores console tokens; without it consoles are off.
 	ConsoleTokens ConsoleTokenStore
 	// ConsoleDrivers builds console-capable drivers. Defaults to the same
@@ -96,7 +99,7 @@ func NewHandler(opts Options) http.Handler {
 	if opts.MaxBodyBytes <= 0 {
 		opts.MaxBodyBytes = 1 << 20
 	}
-	resolver := &registry.Resolver{Secrets: opts.Secrets}
+	resolver := &registry.Resolver{Secrets: opts.Secrets, EnablePower: opts.EnableProviderPower}
 	if c, ok := opts.Credentials.(registry.CredentialOpener); ok {
 		resolver.Credentials = c
 	}

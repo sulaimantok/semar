@@ -22,6 +22,7 @@ import (
 	"github.com/sulaimantok/semar/internal/driver/fake"
 	"github.com/sulaimantok/semar/internal/driver/registry"
 	"github.com/sulaimantok/semar/internal/model"
+	"github.com/sulaimantok/semar/internal/secret"
 	"github.com/sulaimantok/semar/internal/store"
 )
 
@@ -566,4 +567,93 @@ func TestPowerVM_InvalidInputsOrphanedFaultsAndAuditFailClosed(t *testing.T) {
 	if called {
 		t.Fatal("driver was invoked despite audit log failure")
 	}
+}
+
+type memPowerCreds struct {
+	*memPowerStore
+	secrets map[string]string
+}
+
+func (m memPowerCreds) Seal([]byte, []byte) (secret.Sealed, error) { return secret.Sealed{}, nil }
+func (m memPowerCreds) Open(secret.Sealed, []byte) ([]byte, error) { return nil, nil }
+func (m memPowerCreds) Rewrap(s secret.Sealed, _ []byte) (secret.Sealed, bool, error) {
+	return s, false, nil
+}
+func (m memPowerCreds) CurrentVersion() string { return "k1" }
+func (m memPowerCreds) PutCredential(context.Context, secret.Store, model.ProviderCredential, []byte) (model.ProviderCredential, error) {
+	return model.ProviderCredential{}, nil
+}
+func (m memPowerCreds) ListCredentials(context.Context, string) ([]model.ProviderCredential, error) {
+	return nil, nil
+}
+func (m memPowerCreds) DeleteCredential(context.Context, string, model.CredentialPurpose, string) error {
+	return nil
+}
+func (m memPowerCreds) OpenCredential(_ context.Context, _ secret.Store, providerID string, purpose model.CredentialPurpose, scope string) (model.ProviderCredential, []byte, error) {
+	s, ok := m.secrets[providerID+"|"+string(purpose)+"|"+scope]
+	if !ok {
+		return model.ProviderCredential{}, nil, store.ErrNotFound
+	}
+	return model.ProviderCredential{ID: "cred-" + providerID}, []byte(s), nil
+}
+
+func TestPowerVM_OptInRealProviderGate(t *testing.T) {
+	csrf := http.Header{CSRFHeader: {"semar-web"}}
+
+	pveFake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "PVEAPIToken=semar@pve!mut=mut-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		p := strings.TrimPrefix(r.URL.Path, "/api2/json")
+		switch {
+		case r.Method == http.MethodGet && p == "/cluster/resources":
+			_, _ = w.Write([]byte(`{"data":[{"id":"qemu/100","type":"qemu","vmid":100,"node":"pve1","status":"stopped","template":0}]}`))
+		case r.Method == http.MethodPost && p == "/nodes/pve1/qemu/100/status/start":
+			_, _ = w.Write([]byte(`{"data":"UPID:pve1:1:1:1:qmstart:100:semar@pve!mut:"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(pveFake.Close)
+
+	// Opt-out (default): 501 Not Implemented even when credentials exist
+	stOff, hOff, _ := newPowerTestEnv(t, func(o *Options) {
+		c := memPowerCreds{memPowerStore: o.Settings.(*memPowerStore), secrets: map[string]string{
+			"pve-1|mutate|pool:payment": `{"token_id":"semar@pve!mut","token_secret":"mut-secret"}`,
+		}}
+		o.Credentials = c
+		o.Secrets = c
+	})
+	stOff.providers["pve-1"] = model.Provider{ID: "pve-1", Type: contract.ProviderProxmox, Name: "PVE", Endpoints: []string{pveFake.URL}}
+	admOff := stOff.addSession("tok-adm", &auth.Principal{UserID: "u1", Username: "admin", Bindings: []auth.RoleBinding{{Role: auth.RoleAdmin}}})
+	rec := callPower(t, hOff, admOff, "/api/v1/vms/pve-1:100/power", `{"action":"start"}`, csrf)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("opt-out pve power = %d, want 501; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Opt-in: executes power start through registry.Resolver -> Proxmox PowerDriver
+	stOn, hOn, _ := newPowerTestEnv(t, func(o *Options) {
+		c := memPowerCreds{memPowerStore: o.Settings.(*memPowerStore), secrets: map[string]string{
+			"pve-1|mutate|pool:payment": `{"token_id":"semar@pve!mut","token_secret":"mut-secret"}`,
+		}}
+		o.Credentials = c
+		o.Secrets = c
+		o.EnableProviderPower = true
+	})
+	stOn.providers["pve-1"] = model.Provider{ID: "pve-1", Type: contract.ProviderProxmox, Name: "PVE", Endpoints: []string{pveFake.URL}}
+	admOn := stOn.addSession("tok-adm", &auth.Principal{UserID: "u1", Username: "admin", Bindings: []auth.RoleBinding{{Role: auth.RoleAdmin}}})
+	rec = callPower(t, hOn, admOn, "/api/v1/vms/pve-1:100/power", `{"action":"start"}`, csrf)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("opt-in pve power = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var out gen.VMPowerResult
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.Changed || out.Status != "running" || out.ProviderId != "pve-1" || out.ExternalId != "100" {
+		t.Fatalf("unexpected opt-in result: %+v", out)
+	}
+	stOn.verifyChain(t)
 }

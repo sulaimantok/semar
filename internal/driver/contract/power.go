@@ -3,6 +3,7 @@ package contract
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -50,4 +51,33 @@ func SupportsPower(d CloudDriver) (PowerDriver, bool) {
 	}
 	pd, ok := d.(PowerDriver)
 	return pd, ok
+}
+
+// TransitionPower computes the target VMStatus and whether a state mutation is
+// required for action given the VM's current status (ADR-0008).
+func TransitionPower(current VMStatus, action PowerAction) (VMStatus, bool, error) {
+	if !action.Valid() {
+		return "", false, fmt.Errorf("%q: %w", action, ErrInvalidPowerAction)
+	}
+	switch action {
+	case PowerStart:
+		switch current {
+		case VMRunning:
+			return VMRunning, false, nil
+		case VMStopped, VMPaused:
+			return VMRunning, true, nil
+		}
+	case PowerStop:
+		switch current {
+		case VMStopped:
+			return VMStopped, false, nil
+		case VMRunning, VMPaused:
+			return VMStopped, true, nil
+		}
+	case PowerReboot:
+		if current == VMRunning {
+			return VMRunning, true, nil
+		}
+	}
+	return "", false, fmt.Errorf("cannot %s vm in state %q: %w", action, current, ErrInvalidVMState)
 }

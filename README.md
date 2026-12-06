@@ -10,7 +10,7 @@
 |---|---|---|
 | 0 — Foundation | ADRs, CI, driver contract + Fake Driver, Temporal Lite profile (spike S4), web scaffold | Done, except the lab environment and spikes S1–S3 |
 | 1 — MVP | Unified read-only inventory and console across OpenStack and Proxmox | Feature-complete; verification against OpenStack and Proxmox labs pending. Done: PostgreSQL store, Settings API and UI, local auth + RBAC + hash-chained audit log (streamed to a webhook), write-only credentials with KEK rotation, inventory sync with orphan detection and history, project mappings (scope, tag and name rules), read-only OpenStack and Proxmox drivers, capacity overview, global Site/Project filter, VM list and detail, VNC and serial consoles, provider update and connection checks, metrics, runbooks, [security review](docs/security/v0.1.0-review.md). Next: lab verification, then `v0.1.0` |
-| 2 and later | VM day-2 operations, OIDC, observability, Kubernetes lifecycle (Cluster API) | In progress: VM power operations contract (`start`, `stop`, `reboot`), `POST /api/v1/vms/{id}/power`, RBAC (`vm:power`), and audit logging on `FakeDriver` (ADR-0008); OpenStack & Proxmox real power drivers deferred pending lab verification |
+| 2 and later | VM day-2 operations, OIDC, observability, Kubernetes lifecycle (Cluster API) | In progress: VM power operations contract (`start`, `stop`, `reboot`), `POST /api/v1/vms/{id}/power`, RBAC (`vm:power`), and audit logging on `FakeDriver`, plus OpenStack Nova and Proxmox VE `PowerDriver` implementations tested against `httptest` fakes behind the opt-in guard `SEMAR_ENABLE_PROVIDER_POWER` (default `false`; real lab verification still pending) (ADR-0008) |
 
 ## What's Here
 
@@ -100,7 +100,7 @@ The full contract is [`api/openapi.yaml`](api/openapi.yaml).
 | `GET /api/v1/resources/{providerId}/{kind}/{externalId}` | signed in; same scoping, 404 outside it; includes orphaned resources and the latest 50 changes |
 | `GET /api/v1/capacity` (optional `providerId`, `siteId`, `projectId`) | signed in; same scoping as `/resources`; physical capacity for global bindings only |
 | `POST /api/v1/resources/{providerId}/vm/{externalId}/console` | Admin or Operator binding covering the VM; single-use console token |
-| `POST /api/v1/vms/{id}/power` | Admin or Operator binding covering the VM (`vm:power`); `start`, `stop`, `reboot` (FakeDriver in v1; OpenStack/Proxmox return 501) |
+| `POST /api/v1/vms/{id}/power` | Admin or Operator binding covering the VM (`vm:power`); `start`, `stop`, `reboot` (`FakeDriver` enabled by default; OpenStack/Proxmox require `SEMAR_ENABLE_PROVIDER_POWER=true`, otherwise 501) |
 | `GET /api/v1/console/ws` (WebSocket) | the token from above, sent as subprotocol `semar.token.<token>` |
 | `GET /api/v1/providers/{id}/sync-status` | signed in; providers in the caller's scope; `lastError` for global admins and operators only |
 
@@ -149,6 +149,7 @@ A lost local password is reset with `semar-api reset-password <username>` (new p
 | `SEMAR_METRICS_ADDR` | — | Listen address of a separate `/metrics` listener (e.g. `127.0.0.1:9090`); off when empty |
 | `SEMAR_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `SEMAR_SHUTDOWN_TIMEOUT` | `15s` | Graceful shutdown limit |
+| `SEMAR_ENABLE_PROVIDER_POWER` | `false` | Opt-in flag enabling OpenStack and Proxmox VM power mutations (`PowerDriver`); keeps real providers read-only (`501`) when `false` |
 
 `semar-worker`:
 

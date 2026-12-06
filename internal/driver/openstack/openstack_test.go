@@ -34,16 +34,21 @@ type fakeCloud struct {
 	failCompute int
 	// consoleHook answers POST /servers/{id}/remote-consoles.
 	consoleHook func(r *http.Request) (int, any)
+	// actionHook answers POST /servers/{id}/action when set.
+	actionHook func(r *http.Request) (int, any)
+	// authHook answers POST /identity/v3/auth/tokens when set.
+	authHook func(r *http.Request) (int, any)
 
-	mu         sync.Mutex
-	token      string
-	auths      atomic.Int32
-	authBodies []map[string]any
-	headers    []http.Header
+	mu             sync.Mutex
+	token          string
+	serverStatuses map[string]string
+	auths          atomic.Int32
+	authBodies     []map[string]any
+	headers        []http.Header
 }
 
 func newFakeCloud(t *testing.T) *fakeCloud {
-	c := &fakeCloud{t: t, computeVersion: "2.96", servers: 1001}
+	c := &fakeCloud{t: t, computeVersion: "2.96", servers: 1001, serverStatuses: map[string]string{}}
 	c.srv = httptest.NewServer(http.HandlerFunc(c.serve))
 	t.Cleanup(c.srv.Close)
 	return c
@@ -147,6 +152,11 @@ func (c *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 
 	if r.Method == http.MethodPost && p == "/identity/v3/auth/tokens" {
+		if c.authHook != nil {
+			code, body := c.authHook(r)
+			writeJSON(w, code, body)
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		n := c.auths.Add(1)
@@ -208,8 +218,12 @@ func (c *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"hypervisors": paged(hosts, func(h map[string]any) string { return h["id"].(string) }, r)})
 	case p == "/compute/v2.1/servers/detail":
 		var all []map[string]any
+		c.mu.Lock()
 		for i := range c.servers {
 			s := server(i)
+			if st, ok := c.serverStatuses[s["id"].(string)]; ok {
+				s["status"] = st
+			}
 			if since := r.URL.Query().Get("changes-since"); since != "" {
 				ts, _ := time.Parse(time.RFC3339, since)
 				if u, _ := time.Parse(time.RFC3339, s["updated"].(string)); u.Before(ts) {
@@ -218,10 +232,30 @@ func (c *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			all = append(all, s)
 		}
+		c.mu.Unlock()
 		if r.URL.Query().Get("changes-since") != "" {
 			all = append(all, map[string]any{"id": "srv-gone", "name": "gone", "status": "DELETED", "updated": time.Now().UTC().Format(time.RFC3339)})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"servers": paged(all, func(s map[string]any) string { return s["id"].(string) }, r)})
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/compute/v2.1/servers/"):
+		id := strings.TrimPrefix(p, "/compute/v2.1/servers/")
+		s, ok := c.findServer(id)
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]any{"itemNotFound": map[string]any{"message": "Instance could not be found", "code": 404}})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"server": s})
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/compute/v2.1/servers/") && strings.HasSuffix(p, "/action"):
+		if c.actionHook != nil {
+			code, body := c.actionHook(r)
+			if body == nil {
+				w.WriteHeader(code)
+				return
+			}
+			writeJSON(w, code, body)
+			return
+		}
+		c.serveServerAction(w, r, strings.TrimSuffix(strings.TrimPrefix(p, "/compute/v2.1/servers/"), "/action"))
 	case p == "/placement/":
 		writeJSON(w, http.StatusOK, map[string]any{"versions": []map[string]any{{"id": "v1.0", "max_version": "1.39", "min_version": "1.0"}}})
 	case strings.HasSuffix(p, "/inventories"):
@@ -545,4 +579,70 @@ func TestDisabledConsoleTypeIsUnsupported(t *testing.T) {
 	if !errors.Is(err, contract.ErrConsoleUnsupported) {
 		t.Fatalf("disabled serial proxy: %v, want ErrConsoleUnsupported", err)
 	}
+}
+
+func (c *fakeCloud) findServer(id string) (map[string]any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.servers {
+		s := server(i)
+		if s["id"] == id {
+			if st, ok := c.serverStatuses[id]; ok {
+				s["status"] = st
+			}
+			return s, true
+		}
+	}
+	return nil, false
+}
+
+func (c *fakeCloud) serveServerAction(w http.ResponseWriter, r *http.Request, id string) {
+	var body map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"badRequest": map[string]any{"message": "invalid json"}})
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var current string
+	for i := range c.servers {
+		s := server(i)
+		if s["id"] == id {
+			current = s["status"].(string)
+			if st, ok := c.serverStatuses[id]; ok {
+				current = st
+			}
+			break
+		}
+	}
+	if current == "" {
+		writeJSON(w, http.StatusNotFound, map[string]any{"itemNotFound": map[string]any{"message": "Instance could not be found", "code": 404}})
+		return
+	}
+	switch {
+	case hasKey(body, "os-start"):
+		if current == "SHUTOFF" || current == "PAUSED" {
+			c.serverStatuses[id] = "ACTIVE"
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+	case hasKey(body, "os-stop"):
+		if current == "ACTIVE" || current == "PAUSED" {
+			c.serverStatuses[id] = "SHUTOFF"
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+	case hasKey(body, "reboot"):
+		rb, _ := body["reboot"].(map[string]any)
+		if current == "ACTIVE" && rb["type"] == "SOFT" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{"conflictingRequest": map[string]any{"message": "Cannot perform action in current state", "code": 409}})
+}
+
+func hasKey(m map[string]any, k string) bool {
+	_, ok := m[k]
+	return ok
 }

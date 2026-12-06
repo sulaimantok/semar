@@ -16,11 +16,11 @@ Phase 1 delivered read-only multi-cloud inventory discovery and interactive VNC/
    - Other states (`building`, `error`, `unknown`, or `reboot` on a non-running VM) and orphaned VMs fail with `409 Conflict` (RFC 9457).
 4. **Fail-closed RBAC and CSRF:** `POST /api/v1/vms/{id}/power` requires an authenticated session, CSRF protection (`X-Requested-By` and same-origin check), and the `vm:power` permission (`admin` or `operator` role covering the VM's project/provider). Callers who can see a VM only as `viewer` are rejected with `403 Forbidden`; callers without visibility into the VM receive `404 Not Found`. Unknown roles and permissions fail closed.
 5. **Mandatory hash-chained audit logging:** Every power request records an `audit_events` `requested` entry before invoking any driver (refusing to execute if the audit log cannot be written), followed by `success` or `failure` with a non-sensitive error class.
-6. **Provider rollout boundary:** Only `FakeDriver` implements `PowerDriver` in v1. Real OpenStack and Proxmox drivers remain read-only for power mutations and return `501 Not Implemented` (RFC 9457) until Phase 2 driver contracts and lab verification are completed.
+6. **Provider rollout boundary and opt-in gate:** `FakeDriver` implements `PowerDriver` and is enabled by default. Real OpenStack Nova (`POST /servers/{id}/action`) and Proxmox VE (`POST /nodes/{node}/{qemu|lxc}/{vmid}/status/{start|stop|reboot}`) `PowerDriver` implementations are implemented and verified against in-process `httptest` fakes behind a fail-closed opt-in gate (`SEMAR_ENABLE_PROVIDER_POWER`, default `false`). When disabled (the default), OpenStack and Proxmox power calls fail closed with `501 Not Implemented` (RFC 9457) until real OpenStack and Proxmox lab verification is completed.
 
 ## Consequences
-- Phase 1 read-only inventory sync, OpenStack/Proxmox drivers, and console proxy are unaffected.
-- `FakeDriver` and `contracttest` establish the behavioral contract (idempotency, invalid-state conflicts, fault injection) before real provider mutations are wired.
+- Phase 1 read-only inventory sync and console proxy are unaffected, and default installations remain read-only for real provider power mutations (`SEMAR_ENABLE_PROVIDER_POWER=false`).
+- `FakeDriver`, OpenStack, Proxmox, and `contracttest.RunPower` verify the behavioral contract (idempotency, invalid-state conflicts, path/ID validation, TLS pinning, secret redaction) against `httptest` fakes; live OpenStack and Proxmox lab verification remains open before flipping the default.
 - `POST /api/v1/vms/{id}/power` accepts `<providerId>:<externalId>` (or an unambiguous `<externalId>`, returning `409 Conflict` if ambiguous across providers).
 
 ## Alternatives

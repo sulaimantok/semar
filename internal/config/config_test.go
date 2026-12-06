@@ -34,7 +34,7 @@ func TestLoadAPIDefaults(t *testing.T) {
 	}
 	if cfg.HTTPAddr != ":8080" || cfg.LogLevel != slog.LevelInfo || cfg.ShutdownTimeout != 15*time.Second ||
 		cfg.DatabaseURL != testDBURL || !cfg.MigrateOnStart || cfg.SessionTTL != 12*time.Hour || !cfg.CookieSecure ||
-		cfg.BootstrapAdminPassword != "" || cfg.KEKID != "k1" || len(cfg.KEKs["k1"]) != 32 {
+		cfg.BootstrapAdminPassword != "" || cfg.KEKID != "k1" || len(cfg.KEKs["k1"]) != 32 || cfg.EnableProviderPower {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -45,15 +45,16 @@ func TestLoadAPIOverrides(t *testing.T) {
 		"SEMAR_LOG_LEVEL":        "debug",
 		"SEMAR_SHUTDOWN_TIMEOUT": "3s",
 		"SEMAR_DATABASE_URL":     testDBURL,
-		"SEMAR_MIGRATE_ON_START": "false",
-		"SEMAR_SESSION_TTL":      "30m",
-		"SEMAR_COOKIE_SECURE":    "false",
+		"SEMAR_MIGRATE_ON_START":      "false",
+		"SEMAR_SESSION_TTL":           "30m",
+		"SEMAR_COOKIE_SECURE":         "false",
+		"SEMAR_ENABLE_PROVIDER_POWER": "true",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.HTTPAddr != "127.0.0.1:9000" || cfg.LogLevel != slog.LevelDebug || cfg.ShutdownTimeout != 3*time.Second || cfg.MigrateOnStart ||
-		cfg.SessionTTL != 30*time.Minute || cfg.CookieSecure {
+		cfg.SessionTTL != 30*time.Minute || cfg.CookieSecure || !cfg.EnableProviderPower {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
@@ -77,6 +78,7 @@ func TestLoadAPIRejectsInvalid(t *testing.T) {
 		{"SEMAR_AUDIT_WEBHOOK_URL": "https://siem.example.com/semar", "SEMAR_AUDIT_WEBHOOK_SECRET": "short"},
 		{"SEMAR_CONSOLE_IDLE_TIMEOUT": "1s"},
 		{"SEMAR_CONSOLE_MAX_DURATION": "48h"},
+		{"SEMAR_ENABLE_PROVIDER_POWER": "yes-please"},
 	} {
 		m["SEMAR_DATABASE_URL"] = testDBURL
 		if _, ok := m["SEMAR_KEK"]; !ok {

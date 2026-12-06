@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 )
@@ -85,5 +86,39 @@ func TestPowerActionValidAndSupportsPower(t *testing.T) {
 	}
 	if pd, ok := SupportsPower(stubPowerDriver{stubReadOnlyDriver{caps: Capabilities{PowerOperations: true}}}); !ok || pd == nil {
 		t.Error("SupportsPower(valid PowerDriver) = false, want true")
+	}
+}
+
+func TestTransitionPower(t *testing.T) {
+	cases := []struct {
+		cur     VMStatus
+		action  PowerAction
+		want    VMStatus
+		changed bool
+		wantErr error
+	}{
+		{VMRunning, PowerStart, VMRunning, false, nil},
+		{VMStopped, PowerStart, VMRunning, true, nil},
+		{VMPaused, PowerStart, VMRunning, true, nil},
+		{VMStopped, PowerStop, VMStopped, false, nil},
+		{VMRunning, PowerStop, VMStopped, true, nil},
+		{VMPaused, PowerStop, VMStopped, true, nil},
+		{VMRunning, PowerReboot, VMRunning, true, nil},
+		{VMStopped, PowerReboot, "", false, ErrInvalidVMState},
+		{VMBuilding, PowerStart, "", false, ErrInvalidVMState},
+		{VMError, PowerStop, "", false, ErrInvalidVMState},
+		{VMRunning, PowerAction("hibernate"), "", false, ErrInvalidPowerAction},
+	}
+	for _, tc := range cases {
+		got, changed, err := TransitionPower(tc.cur, tc.action)
+		if tc.wantErr != nil {
+			if err == nil || !errors.Is(err, tc.wantErr) {
+				t.Errorf("TransitionPower(%q, %q) err = %v, want %v", tc.cur, tc.action, err, tc.wantErr)
+			}
+			continue
+		}
+		if err != nil || got != tc.want || changed != tc.changed {
+			t.Errorf("TransitionPower(%q, %q) = (%q, %v, %v), want (%q, %v, nil)", tc.cur, tc.action, got, changed, err, tc.want, tc.changed)
+		}
 	}
 }

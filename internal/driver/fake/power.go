@@ -28,7 +28,7 @@ func (d *Driver) PowerAction(ctx context.Context, vmID string, action contract.P
 		return contract.PowerResult{}, fmt.Errorf("vm %s: %w", vmID, contract.ErrNotFound)
 	}
 
-	next, changed, err := transitionPower(vm.Status, action)
+	next, changed, err := contract.TransitionPower(vm.Status, action)
 	if err != nil {
 		return contract.PowerResult{}, err
 	}
@@ -42,28 +42,4 @@ func (d *Driver) PowerAction(ctx context.Context, vmID string, action contract.P
 		Changed:   changed,
 		UpdatedAt: vm.UpdatedAt,
 	}, nil
-}
-
-func transitionPower(current contract.VMStatus, action contract.PowerAction) (contract.VMStatus, bool, error) {
-	switch action {
-	case contract.PowerStart:
-		switch current {
-		case contract.VMRunning:
-			return contract.VMRunning, false, nil
-		case contract.VMStopped, contract.VMPaused:
-			return contract.VMRunning, true, nil
-		}
-	case contract.PowerStop:
-		switch current {
-		case contract.VMStopped:
-			return contract.VMStopped, false, nil
-		case contract.VMRunning, contract.VMPaused:
-			return contract.VMStopped, true, nil
-		}
-	case contract.PowerReboot:
-		if current == contract.VMRunning {
-			return contract.VMRunning, true, nil
-		}
-	}
-	return "", false, fmt.Errorf("cannot %s vm in state %q: %w", action, current, contract.ErrInvalidVMState)
 }
