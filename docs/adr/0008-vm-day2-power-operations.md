@@ -22,6 +22,7 @@ Phase 1 delivered read-only multi-cloud inventory discovery and interactive VNC/
 - Phase 1 read-only inventory sync and console proxy are unaffected, and default installations remain read-only for real provider power mutations (`SEMAR_ENABLE_PROVIDER_POWER=false`).
 - `FakeDriver`, OpenStack, Proxmox, and `contracttest.RunPower` verify the behavioral contract (idempotency, invalid-state conflicts, path/ID validation, TLS pinning, secret redaction) against `httptest` fakes; live OpenStack and Proxmox lab verification remains open before flipping the default.
 - `POST /api/v1/vms/{id}/power` accepts `<providerId>:<externalId>` (or an unambiguous `<externalId>`, returning `409 Conflict` if ambiguous across providers).
+- The Web UI exposes day-2 power controls (`Start`, `Stop`, `Reboot`) on `/compute/vms/:providerId/:externalId` for non-orphaned VMs when `canOperate` passes, with immediate `Start`, accessible confirmation dialogs for `Stop` and `Reboot`, client-side status transition gating, immediate detail cache updates, and `501` / `409` / `403` error guidance (honestly surfacing when `SEMAR_ENABLE_PROVIDER_POWER=false` keeps OpenStack/Proxmox power disabled pending lab verification).
 
 ## Alternatives
 - **Adding `PowerAction` directly to `CloudDriver`:** forces every read-only driver to carry unimplemented stubs and risks Phase 1 regressions.

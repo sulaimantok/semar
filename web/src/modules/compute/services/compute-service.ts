@@ -17,6 +17,8 @@ export type IResourceChange = components["schemas"]["ResourceChange"];
 export type IArch = components["schemas"]["Resource"]["arch"];
 export type IConsoleKind = components["schemas"]["ConsoleKind"];
 export type IConsoleSession = components["schemas"]["ConsoleSession"];
+export type IPowerAction = components["schemas"]["PowerAction"];
+export type IVmPowerResult = components["schemas"]["VMPowerResult"];
 
 /** Narrowing applied to the VM list; the API applies RBAC on top. */
 export interface IVmFilter {
@@ -69,6 +71,16 @@ export async function createConsoleSession(providerId: string, externalId: strin
   const { data, error, response } = await apiClient.POST("/api/v1/resources/{providerId}/vm/{externalId}/console", {
     params: { path: { providerId, externalId } },
     body: { kind },
+  });
+  if (data) return data;
+  throw new ApiError(response.status, isProblem(error) ? error : undefined);
+}
+
+/** Executes a day-2 power lifecycle action (`start`, `stop`, `reboot`) on a VM. */
+export async function powerVm(providerId: string, externalId: string, action: IPowerAction): Promise<IVmPowerResult> {
+  const { data, error, response } = await apiClient.POST("/api/v1/vms/{id}/power", {
+    params: { path: { id: `${providerId}:${externalId}` } },
+    body: { action },
   });
   if (data) return data;
   throw new ApiError(response.status, isProblem(error) ? error : undefined);
