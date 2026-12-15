@@ -33,8 +33,8 @@ export const TLS_HINT =
 
 /** Secret field names expected by each provider type's driver. */
 export const SECRET_FIELDS: Record<IProviderType, readonly string[]> = {
-  // An application credential; a system-scoped reader user
-  // (username/password) can be stored through the API instead.
+  // An application credential; a project-scoped password credential
+  // (username/password/project_name[, all_projects]) can be stored through the API instead.
   openstack: ["application_credential_id", "application_credential_secret"],
   proxmox: ["token_id", "token_secret"],
   fake: ["token"],

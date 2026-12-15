@@ -41,10 +41,10 @@ func TestLoadAPIDefaults(t *testing.T) {
 
 func TestLoadAPIOverrides(t *testing.T) {
 	cfg, err := LoadAPI(apiEnv(map[string]string{
-		"SEMAR_HTTP_ADDR":        "127.0.0.1:9000",
-		"SEMAR_LOG_LEVEL":        "debug",
-		"SEMAR_SHUTDOWN_TIMEOUT": "3s",
-		"SEMAR_DATABASE_URL":     testDBURL,
+		"SEMAR_HTTP_ADDR":             "127.0.0.1:9000",
+		"SEMAR_LOG_LEVEL":             "debug",
+		"SEMAR_SHUTDOWN_TIMEOUT":      "3s",
+		"SEMAR_DATABASE_URL":          testDBURL,
 		"SEMAR_MIGRATE_ON_START":      "false",
 		"SEMAR_SESSION_TTL":           "30m",
 		"SEMAR_COOKIE_SECURE":         "false",

@@ -100,11 +100,11 @@ func (d *Driver) Type() contract.ProviderType { return contract.ProviderProxmox 
 // Capabilities implements contract.CloudDriver.
 func (d *Driver) Capabilities() contract.Capabilities {
 	return contract.Capabilities{
-		Architectures:  []contract.Arch{contract.ArchAMD64, contract.ArchARM64},
-		Volumes:        true,
-		SnapshotRevert: true,
-		SnapshotMemory: true,
-		Hotplug:        true,
+		Architectures:   []contract.Arch{contract.ArchAMD64, contract.ArchARM64},
+		Volumes:         true,
+		SnapshotRevert:  true,
+		SnapshotMemory:  true,
+		Hotplug:         true,
 		ConsoleVNC:      true,
 		ConsoleSerial:   true,
 		PowerOperations: d.cfg.EnablePower,

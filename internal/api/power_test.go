@@ -47,7 +47,13 @@ func (m *memPowerStore) addSession(token string, p *auth.Principal) *http.Cookie
 	defer m.mu.Unlock()
 	sum := auth.HashSessionToken(token)
 	m.sessions[string(sum)] = p
-	return &http.Cookie{Name: auth.SessionCookie, Value: token}
+	return &http.Cookie{
+		Name:     auth.SessionCookie,
+		Value:    token,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	}
 }
 
 func (m *memPowerStore) UserByUsername(context.Context, string) (store.User, error) {

@@ -8,7 +8,7 @@
 
 | Phase | Scope | State |
 |---|---|---|
-| 0 — Foundation | ADRs, CI, driver contract + Fake Driver, Temporal Lite profile (spike S4), web scaffold | Done, except the lab environment and spikes S1–S3 |
+| 0 — Foundation | ADRs, CI, driver contract + Fake Driver, Temporal Lite profile (spike S4), web scaffold | Done, except the lab environment; spikes S1–S3 written, lab runs pending |
 | 1 — MVP | Unified read-only inventory and console across OpenStack and Proxmox | Feature-complete; verification against OpenStack and Proxmox labs pending. Done: PostgreSQL store, Settings API and UI, local auth + RBAC + hash-chained audit log (streamed to a webhook), write-only credentials with KEK rotation, inventory sync with orphan detection and history, project mappings (scope, tag and name rules), read-only OpenStack and Proxmox drivers, capacity overview, global Site/Project filter, VM list and detail, VNC and serial consoles, provider update and connection checks, metrics, runbooks, [security review](docs/security/v0.1.0-review.md). Next: lab verification, then `v0.1.0` |
 | 2 and later | VM day-2 operations, OIDC, observability, Kubernetes lifecycle (Cluster API) | In progress: VM power operations contract (`start`, `stop`, `reboot`), `POST /api/v1/vms/{id}/power`, RBAC (`vm:power`), and audit logging on `FakeDriver`, OpenStack Nova and Proxmox VE `PowerDriver` implementations tested against `httptest` fakes behind `SEMAR_ENABLE_PROVIDER_POWER` (default `false`), plus Web UI VM detail power controls (`Start`, `Stop`, `Reboot` with confirmation dialogs and `501`/`409`/`403` handling); real OpenStack and Proxmox lab verification is still open (ADR-0008) |
 
@@ -23,15 +23,16 @@
 | OpenAPI contract | `api/openapi.yaml` | Source of truth for the frontend ↔ backend contract |
 | Driver contract | `internal/driver/contract` | Provider-neutral model, read-only `CloudDriver` interface, and optional Phase 2 `PowerDriver` contract |
 | Contract test suite | `internal/driver/contracttest` | Run by every driver on each PR (OpenStack and Proxmox against in-process API fakes); lab runs come next |
-| OpenStack driver | `internal/driver/openstack` | Keystone v3 (application credential, or system-scoped reader user), Nova with per-call microversions, capacity from Placement, Glance, Neutron, Cinder; plain `net/http` |
+| OpenStack driver | `internal/driver/openstack` | Keystone v3 (application credential or project-scoped password auth), Nova with per-call microversions, capacity from Placement, Glance, Neutron, Cinder; plain `net/http` |
 | Proxmox driver | `internal/driver/proxmox` | API token, one `/cluster/resources` call, node failover, guest-agent IPs, TLS certificate pinning for self-signed clusters |
 | Driver registry | `internal/driver/registry` | Builds a provider's driver from its discovery credential; shared by worker and API |
+| Lab verification harness | `cmd/semar-labcheck`, `internal/labcheck` | Read-only pre-release verification CLI for OpenStack and Proxmox VE labs (`make lab-verify`) |
 | Fake Driver | `internal/driver/fake` | Deterministic inventory + fault injection (latency, error rate, fail-next) |
 | Web UI | `web/` | React + Vite + TypeScript + Tailwind; sign-in, global Site/Project filter, Overview (API status, capacity), Compute (VM list and detail), Settings (providers, sites, projects, mappings, credentials); module-based layout, API types generated from the spec (see `web/README.md`) |
 | Store | `internal/store`, `internal/model`, `internal/secret` | PostgreSQL (pgx) with embedded goose migrations: sites, projects, providers, project mappings, users, sessions, role bindings, append-only hash-chained audit log, inventory cache with change history and sync status; credentials sealed with envelope encryption (ADR-0004) |
 | Lite profile | `deploy/compose/` | PostgreSQL + Temporal + UI + SEMAR (development only) |
-| ADRs & spikes | `docs/adr/`, `docs/spikes/` | ADR-0001 … ADR-0008, spike S4 |
-| Runbooks | `docs/runbooks/` | Database roles, key rotation, break-glass, backup and restore |
+| ADRs & spikes | `docs/adr/`, `docs/spikes/` | ADR-0001 … ADR-0008, spikes S1–S4 |
+| Runbooks | `docs/runbooks/` | Database roles, key rotation, break-glass, backup and restore, [lab verification](docs/runbooks/lab-verification.md) |
 | Console proxy | `internal/console`, `internal/api/console.go` | WebSocket bridge to provider consoles: RFB auth relay, Proxmox termproxy framing, limits, audit |
 | Audit streaming | `internal/auditsink` | Signed, ordered, at-least-once delivery of the audit log to a webhook |
 | Metrics | `internal/metrics` | Prometheus text exposition for API and worker (no client library) |
@@ -44,7 +45,8 @@ Prerequisites: Go 1.26+, `golangci-lint` v2, Docker Buildx (optional).
 make test      # go test -race (database tests need SEMAR_TEST_DATABASE_URL, see below)
 make lint      # golangci-lint
 make generate  # regenerate internal/api/gen from api/openapi.yaml
-make build     # bin/semar-api, bin/semar-worker
+make build     # bin/semar-api, bin/semar-worker, bin/semar-labcheck
+make lab-verify # read-only OpenStack / Proxmox VE lab checks (docs/runbooks/lab-verification.md)
 make run-api   # listens on :8080 (needs SEMAR_DATABASE_URL)
 make image     # multi-arch image for linux/amd64 + linux/arm64
 ```
@@ -184,13 +186,19 @@ OpenStack and Proxmox providers need a **discovery** credential (purpose `discov
 
 | Provider | Secret fields | Grants needed for read-only inventory |
 |---|---|---|
-| OpenStack | `application_credential_id`, `application_credential_secret` — lists the credential's own project | `reader` on the project |
-| OpenStack (all projects) | `username`, `password`, optional `user_domain_name` (default `Default`) — system-scoped token | `reader` with system scope |
+| OpenStack (application credential) | `application_credential_id`, `application_credential_secret`, optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
+| OpenStack (password, project-scoped) | `username`, `password`, `project_name` (or `project_id`), optional `user_domain_name` (default `Default`), optional `project_domain_name` (default `Default` when `project_name` is used), optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
 | Proxmox VE | `token_id` (`user@realm!name`), `token_secret` | `PVEAuditor` on `/` |
+
+For OpenStack `discovery` credentials, use either application credential fields or password fields, not both in the same secret:
+
+- Password auth requires `project_name` or `project_id`. `user_domain_name` defaults to `Default`, and `project_domain_name` defaults to `Default` when `project_name` is used.
+- `all_projects` accepts `"true"` or `"false"` (default `"false"`). When `"false"`, Nova and Cinder list only the token's project; when `"true"`, SEMAR adds `all_tenants=1` for cross-project discovery.
+- Provider endpoints (`AuthURL`) must use `http` or `https` without embedded credentials (`user:pass@`).
 
 Self-signed Proxmox clusters are trusted by pinning the certificate's SHA-256 fingerprint (`tlsFingerprint` on the provider, from `pvenode cert info`); the pin is checked on every connection, including resumed TLS sessions.
 
-The drivers are verified against in-process fakes of the provider APIs (`go test ./internal/driver/...`); verification against real OpenStack and Proxmox labs is still pending.
+The drivers are verified against in-process fakes of the provider APIs (`go test ./internal/driver/...`); verification against real OpenStack and Proxmox labs uses `make lab-verify` (see [docs/runbooks/lab-verification.md](docs/runbooks/lab-verification.md)).
 
 ### Consoles
 

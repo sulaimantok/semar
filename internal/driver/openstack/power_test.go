@@ -131,7 +131,7 @@ func TestPowerHTTPStatusMappingAndSecretRedaction(t *testing.T) {
 
 	// Keystone 401 with password secret echoed in body -> redacted ErrUnauthorized
 	c2 := newFakeCloud(t)
-	c2.authHook = func(*http.Request) (int, any) {
+	c2.authHook = func(map[string]any) (int, any) {
 		return http.StatusUnauthorized, map[string]any{"error": map[string]any{"message": "bad password pw-secret-xyz"}}
 	}
 	d2 := c2.driver(t, func(cfg *Config) {
@@ -141,6 +141,7 @@ func TestPowerHTTPStatusMappingAndSecretRedaction(t *testing.T) {
 		cfg.Username = "semar"
 		cfg.Password = "pw-secret-xyz"
 		cfg.UserDomainName = "Default"
+		cfg.ProjectName = "proj-0"
 	})
 	_, err = d2.PowerAction(ctx, "srv-00000", contract.PowerStop)
 	if !errors.Is(err, contract.ErrUnauthorized) || strings.Contains(err.Error(), "pw-secret-xyz") {
