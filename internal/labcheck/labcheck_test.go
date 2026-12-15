@@ -305,7 +305,7 @@ func TestRunHealthy(t *testing.T) {
 			AppCred:        &OpenStackAppCred{ID: "app-id-secret-123", Secret: "app-secret-value-456"},
 			Password:       &OpenStackPasswordAuth{Username: "semar-reader", Password: "pw-secret-value-789", ProjectName: "service"},
 		},
-		Proxmox: ProxmoxConfig{
+		Proxmox: ProxmoxConfig{ //nolint:gosec // G101: test fixture
 			Endpoints:      []string{pve1.srv.URL, pve2.srv.URL},
 			TLSFingerprint: certSHA256(pve1.srv),
 			TokenID:        "semar@pve!discovery",

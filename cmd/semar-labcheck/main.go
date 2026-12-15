@@ -48,7 +48,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		ProxmoxSecretFile:     *pveSecretFile,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "semar-labcheck: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "semar-labcheck: %v\n", err)
 		return 1
 	}
 
@@ -58,12 +58,12 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	report := labcheck.Run(ctx, cfg)
 	if *jsonOut {
 		if err := labcheck.WriteJSON(stdout, report); err != nil {
-			fmt.Fprintf(stderr, "semar-labcheck: write json: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "semar-labcheck: write json: %v\n", err)
 			return 1
 		}
 	} else {
 		if err := labcheck.WriteHuman(stdout, report); err != nil {
-			fmt.Fprintf(stderr, "semar-labcheck: write report: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "semar-labcheck: write report: %v\n", err)
 			return 1
 		}
 	}
