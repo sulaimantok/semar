@@ -468,9 +468,9 @@ func TestProjectScopedPasswordAuth(t *testing.T) {
 			t.Fatalf("custom domain auth body = %s", s)
 		}
 
-		cfgID, err := ConfigFromSecret(Config{AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne"}, map[string]string{
+		cfgID, err := ConfigFromSecret(Config{AuthURL: c.srv.URL + "/identity/v3", Region: "RegionOne"}, map[string]string{ //nolint:gosec // G101: test fixture
 			SecretUsername:  "semar-discovery",
-			SecretPassword:  "pw", //nolint:gosec // G101: test fixture
+			SecretPassword:  "pw",
 			SecretProjectID: "proj-uuid-1",
 		})
 		if err != nil {
@@ -593,7 +593,7 @@ func TestConfigAndAuthScopeErrors(t *testing.T) {
 	if _, err := New(Config{AuthURL: "https://keystone.example.com/v3", Username: "u", Password: "p"}); !errors.Is(err, contract.ErrUnauthorized) {
 		t.Fatalf("New without project scope = %v, want ErrUnauthorized", err)
 	}
-	if _, err := New(Config{AuthURL: "https://user:pass@keystone.example.com/v3", ApplicationCredentialID: "id", ApplicationCredentialSecret: "sec"}); !errors.Is(err, contract.ErrUnauthorized) {
+	if _, err := New(Config{AuthURL: "https://user:pass@keystone.example.com/v3", ApplicationCredentialID: "id", ApplicationCredentialSecret: "sec"}); !errors.Is(err, contract.ErrUnauthorized) { //nolint:gosec // G101: test fixture
 		t.Fatalf("New with userinfo in AuthURL = %v, want ErrUnauthorized", err)
 	}
 

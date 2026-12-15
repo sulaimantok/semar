@@ -48,7 +48,7 @@ func (f openerFunc) OpenCredential(_ context.Context, _ secret.Store, providerID
 func TestResolver(t *testing.T) {
 	ctx := context.Background()
 	rotated := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	secrets := map[string]string{
+	secrets := map[string]string{ //nolint:gosec // G101: test fixture
 		"os":          `{"application_credential_id":"id","application_credential_secret":"s"}`,
 		"os-pw":       `{"username":"semar","password":"pw","project_name":"discovery","all_projects":"true"}`,
 		"os-unscoped": `{"username":"semar","password":"pw"}`,
