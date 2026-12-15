@@ -5,7 +5,7 @@ LDFLAGS := -s -w \
 	-X github.com/sulaimantok/semar/internal/version.Version=$(VERSION) \
 	-X github.com/sulaimantok/semar/internal/version.Commit=$(COMMIT)
 
-.PHONY: all fmt vet test lint build run-api image clean
+.PHONY: all fmt vet test lint build run-api lab-verify image clean
 
 all: vet test build
 
@@ -22,10 +22,13 @@ lint:
 	golangci-lint run ./...
 
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/semar-api ./cmd/semar-worker
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/semar-api ./cmd/semar-worker ./cmd/semar-labcheck
 
 run-api: build
 	./bin/semar-api
+
+lab-verify:
+	$(GO) run ./cmd/semar-labcheck $(LAB_VERIFY_ARGS)
 
 # Multi-arch image; build arm64 natively on the ARM64 build host when possible.
 image:
