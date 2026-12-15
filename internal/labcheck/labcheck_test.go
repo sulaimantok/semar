@@ -361,7 +361,7 @@ func TestRunAuthFailure(t *testing.T) {
 			TLSFingerprint: certSHA256(osCloud.srv),
 			AppCred:        &OpenStackAppCred{ID: "bad-app-id", Secret: "app-secret-value"},
 		},
-		Proxmox: ProxmoxConfig{
+		Proxmox: ProxmoxConfig{ //nolint:gosec // G101: test fixture
 			Endpoints:      []string{pve.srv.URL},
 			TLSFingerprint: certSHA256(pve.srv),
 			TokenID:        "semar@pve!discovery",
@@ -406,7 +406,7 @@ func TestRunTLSPinMismatch(t *testing.T) {
 			TLSFingerprint: wrongPin,
 			AppCred:        &OpenStackAppCred{ID: "app-id", Secret: "app-secret"},
 		},
-		Proxmox: ProxmoxConfig{
+		Proxmox: ProxmoxConfig{ //nolint:gosec // G101: test fixture
 			Endpoints:      []string{pve.srv.URL},
 			TLSFingerprint: wrongPin,
 			TokenID:        "semar@pve!discovery",
@@ -449,7 +449,7 @@ func TestRunPartialProviderFailureAndFailover(t *testing.T) {
 			TLSFingerprint: certSHA256(osCloud.srv),
 			AppCred:        &OpenStackAppCred{ID: "app-id", Secret: "app-secret"},
 		},
-		Proxmox: ProxmoxConfig{
+		Proxmox: ProxmoxConfig{ //nolint:gosec // G101: test fixture
 			Endpoints:      []string{pveDown.srv.URL, pveUp.srv.URL},
 			TLSFingerprint: certSHA256(pveUp.srv),
 			TokenID:        "semar@pve!discovery",

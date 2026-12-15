@@ -58,7 +58,7 @@ func TestCLIRejectsSecretFlagsAndHandlesExitCodes(t *testing.T) {
 	}))
 	defer pve.Close()
 
-	env := map[string]string{
+	env := map[string]string{ //nolint:gosec // G101: test fixture
 		"SEMAR_LAB_PVE_ENDPOINTS":    pve.URL,
 		"SEMAR_LAB_PVE_TOKEN_ID":     "semar@pve!ro",
 		"SEMAR_LAB_PVE_TOKEN_SECRET": "toksec",
