@@ -24,6 +24,58 @@ func TestReadOnlyContractLargeInventory(t *testing.T) {
 	})
 }
 
+func TestPowerContract(t *testing.T) {
+	contracttest.RunPower(t, func(t *testing.T) contract.CloudDriver {
+		return New(Config{})
+	})
+}
+
+func TestPowerStatesAndFaults(t *testing.T) {
+	d := New(Config{})
+	ctx := context.Background()
+
+	d.UpsertVM(contract.VirtualMachine{ExternalID: "paused-vm", Name: "p", Status: contract.VMPaused, Arch: contract.ArchAMD64})
+	d.UpsertVM(contract.VirtualMachine{ExternalID: "error-vm", Name: "e", Status: contract.VMError, Arch: contract.ArchAMD64})
+	d.UpsertVM(contract.VirtualMachine{ExternalID: "building-vm", Name: "b", Status: contract.VMBuilding, Arch: contract.ArchAMD64})
+
+	if _, err := d.PowerAction(ctx, "paused-vm", contract.PowerReboot); !errors.Is(err, contract.ErrInvalidVMState) {
+		t.Fatalf("reboot paused VM: got %v, want ErrInvalidVMState", err)
+	}
+	res, err := d.PowerAction(ctx, "paused-vm", contract.PowerStart)
+	if err != nil || res.Status != contract.VMRunning || !res.Changed {
+		t.Fatalf("start paused VM = %+v, %v", res, err)
+	}
+	d.UpsertVM(contract.VirtualMachine{ExternalID: "paused-vm", Name: "p", Status: contract.VMPaused, Arch: contract.ArchAMD64})
+	res, err = d.PowerAction(ctx, "paused-vm", contract.PowerStop)
+	if err != nil || res.Status != contract.VMStopped || !res.Changed {
+		t.Fatalf("stop paused VM = %+v, %v", res, err)
+	}
+
+	for _, id := range []string{"error-vm", "building-vm"} {
+		for _, act := range []contract.PowerAction{contract.PowerStart, contract.PowerStop, contract.PowerReboot} {
+			if _, err := d.PowerAction(ctx, id, act); !errors.Is(err, contract.ErrInvalidVMState) {
+				t.Fatalf("%s on %s: got %v, want ErrInvalidVMState", act, id, err)
+			}
+		}
+	}
+
+	d.SetFaults(Faults{FailNext: 1})
+	if _, err := d.PowerAction(ctx, "paused-vm", contract.PowerStart); !errors.Is(err, contract.ErrUnavailable) {
+		t.Fatalf("FailNext power: got %v, want ErrUnavailable", err)
+	}
+	res, err = d.PowerAction(ctx, "paused-vm", contract.PowerStart)
+	if err != nil || res.Status != contract.VMRunning || !res.Changed {
+		t.Fatalf("after FailNext cleared: %+v, %v", res, err)
+	}
+
+	d.SetFaults(Faults{Latency: time.Second})
+	tctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if _, err := d.PowerAction(tctx, "paused-vm", contract.PowerStop); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("latency timeout: got %v, want DeadlineExceeded", err)
+	}
+}
+
 func TestSameSeedSameInventory(t *testing.T) {
 	ctx := context.Background()
 	a, err := New(Config{Seed: 7}).ListVMs(ctx)

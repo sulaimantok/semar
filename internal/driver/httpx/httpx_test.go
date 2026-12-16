@@ -3,8 +3,10 @@ package httpx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/sulaimantok/semar/internal/driver/contract"
@@ -76,5 +78,45 @@ func TestProviderMessage(t *testing.T) {
 		if got := providerMessage([]byte(body)); got != want {
 			t.Errorf("providerMessage(%s) = %q, want %q", body, got, want)
 		}
+	}
+}
+
+func TestSanitizeErrorRedactsSecretsAndMapsStatuses(t *testing.T) {
+	secret := "super-secret-token-xyz"
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{http.StatusUnauthorized, contract.ErrUnauthorized},
+		{http.StatusForbidden, contract.ErrUnauthorized},
+		{http.StatusNotFound, contract.ErrNotFound},
+		{http.StatusConflict, contract.ErrInvalidVMState},
+		{http.StatusTooManyRequests, contract.ErrRateLimited},
+		{http.StatusInternalServerError, contract.ErrUnavailable},
+	} {
+		err := SanitizeError("op", &StatusError{
+			Method:   http.MethodPost,
+			URL:      "https://provider.example/action",
+			Status:   tc.status,
+			Message:  "failed with token " + secret,
+			sentinel: Classify(tc.status),
+		}, secret)
+		if !errors.Is(err, tc.want) {
+			t.Errorf("status %d: got %v, want %v", tc.status, err, tc.want)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("status %d: secret leaked in %q", tc.status, err.Error())
+		}
+	}
+
+	transportErr := SanitizeError("op", fmt.Errorf("dial failed for %s: %w", secret, contract.ErrUnavailable), secret)
+	if !errors.Is(transportErr, contract.ErrUnavailable) || strings.Contains(transportErr.Error(), secret) {
+		t.Fatalf("transport error redaction failed: %v", transportErr)
+	}
+	if got := SanitizeError("op", context.Canceled, secret); !errors.Is(got, context.Canceled) {
+		t.Fatalf("canceled = %v, want context.Canceled", got)
+	}
+	if got := SanitizeError("op", context.DeadlineExceeded, secret); !errors.Is(got, context.DeadlineExceeded) {
+		t.Fatalf("deadline = %v, want context.DeadlineExceeded", got)
 	}
 }

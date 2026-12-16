@@ -1,4 +1,4 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { json, problem, renderRoutes, stubApi } from "@/shared/test/render";
@@ -24,8 +24,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function render(detail: () => Response, me: unknown = { username: "v", roles: [{ role: "viewer" }] }) {
-  stubApi({
+function render(
+  detail: () => Response,
+  me: unknown = { username: "v", roles: [{ role: "viewer" }] },
+  extraRoutes: Record<string, (req: Request) => Response | Promise<Response>> = {},
+) {
+  const calls = stubApi({
     "GET /api/v1/auth/me": () => json(200, me),
     "GET /api/v1/resources/pve-lab/vm/100": detail,
     "GET /api/v1/providers": () =>
@@ -34,8 +38,10 @@ function render(detail: () => Response, me: unknown = { username: "v", roles: [{
       }),
     "GET /api/v1/sites": () => json(200, { items: [{ id: "site-a", name: "Site A", labels: {}, createdAt: "", updatedAt: "" }] }),
     "GET /api/v1/projects": () => json(200, { items: [{ id: "payment", name: "Payment", createdAt: "", updatedAt: "" }] }),
+    ...extraRoutes,
   });
   renderRoutes([{ path: "/compute/vms/:providerId/:externalId", element: <VmDetailPage /> }], "/compute/vms/pve-lab/100");
+  return calls;
 }
 
 describe("VmDetailPage", () => {
@@ -76,9 +82,92 @@ describe("VmDetailPage", () => {
     expect(screen.getByRole("link", { name: "Serial console" })).toBeTruthy();
   });
 
-  it("hides consoles from viewers", async () => {
+  it("hides consoles and power controls from viewers", async () => {
     render(() => json(200, { resource, changes: [] }));
     expect(await screen.findByRole("heading", { name: "web-1" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "VNC console" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Power controls" })).toBeNull();
+  });
+
+  it("hides power controls on orphaned VMs even for admins", async () => {
+    render(
+      () => json(200, { resource: { ...resource, orphanedAt: "2026-10-03T00:00:00Z" }, changes: [] }),
+      { username: "admin", roles: [{ role: "admin" }] },
+    );
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Not reported by the provider/);
+    expect(screen.queryByRole("heading", { name: "Power controls" })).toBeNull();
+  });
+
+  it("updates VM status badge and button enablement immediately after Start", async () => {
+    const calls = render(
+      () => json(200, { resource: { ...resource, status: "stopped" }, changes: [] }),
+      { username: "op", roles: [{ role: "operator", projectId: "payment" }] },
+      {
+        "POST /api/v1/vms/pve-lab%3A100/power": () =>
+          json(200, {
+            providerId: "pve-lab",
+            externalId: "100",
+            action: "start",
+            status: "running",
+            changed: true,
+            updatedAt: "2026-10-04T00:00:00Z",
+          }),
+      },
+    );
+
+    const startBtn = (await screen.findByRole("button", { name: "Start" })) as HTMLButtonElement;
+    expect(startBtn.disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
+
+    const detailGetsBefore = calls.filter((c) => c.method === "GET" && new URL(c.url).pathname === "/api/v1/resources/pve-lab/vm/100").length;
+    fireEvent.click(startBtn);
+
+    await waitFor(() => {
+      const statuses = screen.getAllByRole("status");
+      expect(statuses.some((s) => s.textContent?.trim() === "running")).toBe(true);
+    });
+    expect(startBtn.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Reboot" }) as HTMLButtonElement).disabled).toBe(false);
+
+    const detailGetsAfter = calls.filter((c) => c.method === "GET" && new URL(c.url).pathname === "/api/v1/resources/pve-lab/vm/100").length;
+    expect(detailGetsAfter).toBe(detailGetsBefore);
+  });
+
+  it("refetches VM detail on 409 Conflict from power mutation", async () => {
+    let currentStatus = "running";
+    const calls = render(
+      () => json(200, { resource: { ...resource, status: currentStatus }, changes: [] }),
+      { username: "op", roles: [{ role: "operator", projectId: "payment" }] },
+      {
+        "POST /api/v1/vms/pve-lab%3A100/power": () => {
+          currentStatus = "stopped";
+          return json(
+            409,
+            {
+              type: "about:blank",
+              title: "Conflict",
+              status: 409,
+              detail: "VM is already stopped",
+              requestId: "req-409-detail",
+            },
+            "application/problem+json",
+          );
+        },
+      },
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm Stop" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Request ID: req-409-detail");
+
+    await waitFor(() => {
+      const statuses = screen.getAllByRole("status");
+      expect(statuses.some((s) => s.textContent?.trim() === "stopped")).toBe(true);
+    });
+    expect(calls.filter((c) => c.method === "GET" && new URL(c.url).pathname === "/api/v1/resources/pve-lab/vm/100").length).toBeGreaterThanOrEqual(2);
   });
 });

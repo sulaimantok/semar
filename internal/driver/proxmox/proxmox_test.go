@@ -8,7 +8,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -26,6 +28,12 @@ type fakePVE struct {
 	calls    atomic.Int32
 	noSDN    bool
 	standalo bool
+
+	mu            sync.Mutex
+	vmStates      map[int]string
+	powerPaths    []string
+	powerHook     func(r *http.Request) (int, any)
+	resourcesHook func() []map[string]any
 }
 
 func data(w http.ResponseWriter, v any) {
@@ -54,6 +62,10 @@ func (f *fakePVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{"type": "node", "name": "pve3", "ip": "192.0.2.13"},
 		})
 	case p == "/cluster/resources":
+		if r.URL.Query().Get("type") == "vm" && f.resourcesHook != nil {
+			data(w, f.resourcesHook())
+			return
+		}
 		nodes := []map[string]any{
 			{"id": "node/pve1", "type": "node", "node": "pve1", "status": "online", "maxcpu": 32, "maxmem": 128 << 30},
 			{"id": "node/pve2", "type": "node", "node": "pve2", "status": "online", "maxcpu": 64, "maxmem": 256 << 30},
@@ -63,18 +75,71 @@ func (f *fakePVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			data(w, nodes)
 			return
 		}
-		data(w, append(nodes, []map[string]any{
-			{"id": "qemu/100", "type": "qemu", "vmid": 100, "name": "web-1", "node": "pve1", "status": "running",
+		vmState := func(id int, def string) string {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if s, ok := f.vmStates[id]; ok {
+				return s
+			}
+			return def
+		}
+		vms := []map[string]any{
+			{"id": "qemu/100", "type": "qemu", "vmid": 100, "name": "web-1", "node": "pve1", "status": vmState(100, "running"),
 				"maxcpu": 4, "maxmem": 8 << 30, "pool": "payment", "tags": "prod;web", "template": 0},
-			{"id": "qemu/101", "type": "qemu", "vmid": 101, "name": "db-1", "node": "pve1", "status": "stopped",
+			{"id": "qemu/101", "type": "qemu", "vmid": 101, "name": "db-1", "node": "pve1", "status": vmState(101, "stopped"),
 				"maxcpu": 8, "maxmem": 16 << 30, "template": 0},
 			{"id": "qemu/102", "type": "qemu", "vmid": 102, "name": "arm-1", "node": "pve2", "status": "running",
 				"maxcpu": 2, "maxmem": 4 << 30, "template": 0, "lock": "clone"},
 			{"id": "qemu/9000", "type": "qemu", "vmid": 9000, "name": "ubuntu-tmpl", "node": "pve2", "status": "stopped",
 				"maxcpu": 2, "maxmem": 2 << 30, "template": 1, "pool": "shared"},
-			{"id": "lxc/200", "type": "lxc", "vmid": 200, "name": "ct-1", "node": "pve1", "status": "running"},
-			{"id": "storage/pve1/local", "type": "storage", "node": "pve1", "storage": "local"},
-		}...))
+			{"id": "lxc/200", "type": "lxc", "vmid": 200, "name": "ct-1", "node": "pve1", "status": vmState(200, "running")},
+		}
+		if r.URL.Query().Get("type") == "vm" {
+			data(w, vms)
+			return
+		}
+		all := append(nodes, vms...)
+		all = append(all, map[string]any{"id": "storage/pve1/local", "type": "storage", "node": "pve1", "storage": "local"})
+		data(w, all)
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/nodes/") && strings.Contains(p, "/status/"):
+		f.mu.Lock()
+		f.powerPaths = append(f.powerPaths, p)
+		f.mu.Unlock()
+		if f.powerHook != nil {
+			code, body := f.powerHook(r)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			if body != nil {
+				_ = json.NewEncoder(w).Encode(body)
+			}
+			return
+		}
+		parts := strings.Split(strings.TrimPrefix(p, "/nodes/"), "/")
+		if len(parts) != 5 || parts[3] != "status" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		vmid, err := strconv.Atoi(parts[2])
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		if f.vmStates == nil {
+			f.vmStates = map[int]string{}
+		}
+		switch parts[4] {
+		case "start", "reboot":
+			f.vmStates[vmid] = "running"
+		case "stop":
+			f.vmStates[vmid] = "stopped"
+		default:
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.mu.Unlock()
+		data(w, "UPID:"+parts[0]+":00000001:00000002:67527490:qm"+parts[4]+":"+parts[2]+":semar@pve!discovery:")
 	case p == "/nodes/pve1/status":
 		data(w, map[string]any{"current-kernel": map[string]any{"machine": "x86_64", "release": "6.14.8-2-pve"}})
 	case p == "/nodes/pve2/status":

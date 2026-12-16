@@ -212,7 +212,7 @@ func (f *fakeIdP) signJWT(t *testing.T, alg, kid string, hdrExtra map[string]any
 
 func newTestProvider(t *testing.T, idp *fakeIdP, nowFn func() time.Time, tweak ...func(*OIDCConfig)) *OIDCProvider {
 	t.Helper()
-	cfg := OIDCConfig{
+	cfg := OIDCConfig{ //nolint:gosec // G101: test fixture
 		IssuerURL:      idp.issuer,
 		ClientID:       "semar-client",
 		ClientSecret:   "super-secret+value",
@@ -534,7 +534,7 @@ func TestOIDCJWKSRejectsWeakRSAAndInvalidECPoint(t *testing.T) {
 	ctx := context.Background()
 
 	// Weak 1024-bit RSA key must be skipped/rejected fail-closed.
-	weakRSA, err := rsa.GenerateKey(rand.Reader, 1024)
+	weakRSA, err := rsa.GenerateKey(rand.Reader, 1024) //nolint:gosec // G403: intentionally weak key to test <2048-bit rejection
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestValidateOIDCURLAndSSRFGuards(t *testing.T) {
 		"",
 		"http://idp.example.com/realms/semar",
 		"http://10.0.0.1:8080/realms/semar",
-		"https://user:pass@idp.example.com",
+		"https://user:pass@idp.example.com", //nolint:gosec // G101: test fixture
 		"https://idp.example.com/auth#frag",
 		"https://idp.example.com/auth#",
 		"ftp://idp.example.com/auth",
@@ -694,7 +694,7 @@ func TestValidateOIDCURLAndSSRFGuards(t *testing.T) {
 		}
 	}))
 	defer redirTokenSrv.Close()
-	pRedir, err := NewOIDCProvider(OIDCConfig{
+	pRedir, err := NewOIDCProvider(OIDCConfig{ //nolint:gosec // G101: test fixture
 		IssuerURL:    redirTokenSrv.URL,
 		ClientID:     "c",
 		ClientSecret: "s",

@@ -172,6 +172,75 @@ func redact(u string) string {
 	return u
 }
 
+// Redact replaces any non-empty secret value in s with "[REDACTED]".
+func Redact(s string, secrets ...string) string {
+	for _, sec := range secrets {
+		if sec != "" {
+			s = strings.ReplaceAll(s, sec, "[REDACTED]")
+		}
+	}
+	return s
+}
+
+type redactedError struct {
+	msg   string
+	cause error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.cause }
+
+// SanitizeError maps HTTP statuses (409 -> ErrInvalidVMState) and scrubs
+// secrets from error messages while preserving contract sentinels.
+func SanitizeError(op string, err error, secrets ...string) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	var se *StatusError
+	if errors.As(err, &se) {
+		switch se.Status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			// Omit provider error text on auth failures so echoed tokens never leak.
+			return fmt.Errorf("%s: HTTP %d: %w", op, se.Status, contract.ErrUnauthorized)
+		case http.StatusNotFound:
+			return fmt.Errorf("%s: %w", op, contract.ErrNotFound)
+		case http.StatusConflict:
+			return fmt.Errorf("%s: %w", op, contract.ErrInvalidVMState)
+		case http.StatusTooManyRequests:
+			return fmt.Errorf("%s: %w", op, contract.ErrRateLimited)
+		default:
+			msg := Redact(se.Message, secrets...)
+			if msg != "" {
+				return fmt.Errorf("%s: HTTP %d: %s: %w", op, se.Status, msg, contract.ErrUnavailable)
+			}
+			return fmt.Errorf("%s: HTTP %d: %w", op, se.Status, contract.ErrUnavailable)
+		}
+	}
+	sentinel := contract.ErrUnavailable
+	for _, candidate := range []error{
+		contract.ErrUnauthorized,
+		contract.ErrNotFound,
+		contract.ErrInvalidVMState,
+		contract.ErrRateLimited,
+		contract.ErrUnavailable,
+	} {
+		if errors.Is(err, candidate) {
+			sentinel = candidate
+			break
+		}
+	}
+	return &redactedError{
+		msg:   fmt.Sprintf("%s: %s", op, Redact(err.Error(), secrets...)),
+		cause: sentinel,
+	}
+}
+
 // NormalizeFingerprint turns "AB:CD:…" or "abcd…" into lowercase hex.
 func NormalizeFingerprint(fp string) (string, error) {
 	h := strings.ToLower(strings.NewReplacer(":", "", " ", "").Replace(strings.TrimSpace(fp)))

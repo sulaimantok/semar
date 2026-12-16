@@ -84,3 +84,36 @@ func TestPrincipal(t *testing.T) {
 		t.Fatal("principal context round trip failed")
 	}
 }
+
+func TestPermissionsFailClosed(t *testing.T) {
+	var nilP *Principal
+	if nilP.Can(PermVMPower, "payment", "fake-1") {
+		t.Fatal("nil principal allowed vm:power")
+	}
+	viewer := &Principal{Bindings: []RoleBinding{{Role: RoleViewer}, {Role: RoleViewer, ProjectID: "payment"}}}
+	if viewer.Can(PermVMPower, "payment", "fake-1") {
+		t.Fatal("viewer allowed vm:power")
+	}
+	unknownRole := &Principal{Bindings: []RoleBinding{{Role: Role("superuser")}}}
+	if unknownRole.Can(PermVMPower, "payment", "fake-1") {
+		t.Fatal("unknown role allowed vm:power")
+	}
+	globalOp := &Principal{Bindings: []RoleBinding{{Role: RoleOperator}}}
+	if !globalOp.Can(PermVMPower, "", "fake-1") || !globalOp.Can(PermVMPower, "payment", "fake-1") {
+		t.Fatal("global operator denied vm:power")
+	}
+	if globalOp.Can(Permission("vm:destroy"), "payment", "fake-1") {
+		t.Fatal("unknown permission allowed")
+	}
+	scopedOp := &Principal{Bindings: []RoleBinding{{Role: RoleOperator, ProjectID: "payment"}}}
+	if !scopedOp.Can(PermVMPower, "payment", "fake-1") {
+		t.Fatal("scoped operator denied vm:power in own project")
+	}
+	if scopedOp.Can(PermVMPower, "search", "fake-1") || scopedOp.Can(PermVMPower, "", "fake-1") {
+		t.Fatal("scoped operator allowed outside own project or on unassigned VM")
+	}
+	providerAdmin := &Principal{Bindings: []RoleBinding{{Role: RoleAdmin, ProviderID: "fake-1"}}}
+	if !providerAdmin.Can(PermVMPower, "payment", "fake-1") || providerAdmin.Can(PermVMPower, "payment", "other") {
+		t.Fatal("provider-scoped admin scope mismatch")
+	}
+}

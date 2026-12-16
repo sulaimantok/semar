@@ -324,7 +324,7 @@ func newTestOIDCAPI(t *testing.T, enabled bool) (http.Handler, *memOIDCStore, *s
 	var prov *auth.OIDCProvider
 	if enabled {
 		idp = newAPITestIdP(t)
-		prov, err = auth.NewOIDCProvider(auth.OIDCConfig{
+		prov, err = auth.NewOIDCProvider(auth.OIDCConfig{ //nolint:gosec // G101: test fixture
 			IssuerURL:      idp.server.URL,
 			ClientID:       "semar-web",
 			ClientSecret:   "client-secret-test",

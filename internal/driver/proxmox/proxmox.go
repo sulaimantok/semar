@@ -41,6 +41,9 @@ type Config struct {
 	TokenID     string
 	TokenSecret string
 	HTTPClient  *http.Client
+	Now         func() time.Time
+	// EnablePower opts into PowerDriver mutations (default false keeps the driver read-only).
+	EnablePower bool
 }
 
 // ConfigFromSecret fills the credential fields of cfg from a stored secret.
@@ -66,7 +69,10 @@ type Driver struct {
 	preferred atomic.Int32
 }
 
-var _ contract.CloudDriver = (*Driver)(nil)
+var (
+	_ contract.CloudDriver = (*Driver)(nil)
+	_ contract.PowerDriver = (*Driver)(nil)
+)
 
 // New returns a driver; no request is made until the first call.
 func New(cfg Config) (*Driver, error) {
@@ -82,6 +88,9 @@ func New(cfg Config) (*Driver, error) {
 			return nil, err
 		}
 	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
 	return &Driver{cfg: cfg}, nil
 }
 
@@ -91,13 +100,14 @@ func (d *Driver) Type() contract.ProviderType { return contract.ProviderProxmox 
 // Capabilities implements contract.CloudDriver.
 func (d *Driver) Capabilities() contract.Capabilities {
 	return contract.Capabilities{
-		Architectures:  []contract.Arch{contract.ArchAMD64, contract.ArchARM64},
-		Volumes:        true,
-		SnapshotRevert: true,
-		SnapshotMemory: true,
-		Hotplug:        true,
-		ConsoleVNC:     true,
-		ConsoleSerial:  true,
+		Architectures:   []contract.Arch{contract.ArchAMD64, contract.ArchARM64},
+		Volumes:         true,
+		SnapshotRevert:  true,
+		SnapshotMemory:  true,
+		Hotplug:         true,
+		ConsoleVNC:      true,
+		ConsoleSerial:   true,
+		PowerOperations: d.cfg.EnablePower,
 	}
 }
 
@@ -129,7 +139,8 @@ func (d *Driver) do(ctx context.Context, method, path string, form url.Values, o
 			d.preferred.Store(int32(idx)) //nolint:gosec // G115: idx < len(Endpoints), a handful of nodes
 			return d.cfg.Endpoints[idx], nil
 		}
-		if ctx.Err() != nil || !errors.Is(err, contract.ErrUnavailable) {
+		var se *httpx.StatusError
+		if ctx.Err() != nil || !errors.Is(err, contract.ErrUnavailable) || (errors.As(err, &se) && se.Status >= 400 && se.Status < 500) {
 			return "", err
 		}
 		lastErr = err

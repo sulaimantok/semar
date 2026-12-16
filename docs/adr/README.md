@@ -11,4 +11,5 @@ Format: context → decision → consequences → alternatives. An ADR is not ed
 | [0005](0005-two-tier-provider-credentials.md) | Two-tier provider credentials | Accepted |
 | [0006](0006-observability-tenancy.md) | Observability tenancy | Accepted |
 | [0007](0007-capi-source-of-truth.md) | CAPI objects as the source of truth for cluster state | Accepted |
+| [0008](0008-vm-day2-power-operations.md) | VM Day-2 Power Operations (v1) | Accepted |
 | [0009](0009-oidc-authentication.md) | OIDC authentication (opt-in SSO) | Accepted |

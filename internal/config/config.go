@@ -65,6 +65,9 @@ type API struct {
 	// streaming. AuditWebhookSecret signs deliveries (HMAC-SHA256).
 	AuditWebhookURL    string
 	AuditWebhookSecret string
+	// EnableProviderPower opts into OpenStack and Proxmox VM power mutations
+	// (default false keeps real providers read-only for day-2 power).
+	EnableProviderPower bool
 	// OIDC holds opt-in OpenID Connect SSO settings (disabled by default).
 	OIDC OIDC
 }
@@ -150,6 +153,13 @@ func LoadAPI(getenv func(string) string) (API, error) {
 			return API{}, fmt.Errorf("SEMAR_MIGRATE_ON_START: %w", err)
 		}
 		cfg.MigrateOnStart = b
+	}
+	if v := getenv("SEMAR_ENABLE_PROVIDER_POWER"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return API{}, fmt.Errorf("SEMAR_ENABLE_PROVIDER_POWER: %w", err)
+		}
+		cfg.EnableProviderPower = b
 	}
 	if v := getenv("SEMAR_HTTP_ADDR"); v != "" {
 		cfg.HTTPAddr = v

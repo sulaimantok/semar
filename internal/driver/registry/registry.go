@@ -53,6 +53,9 @@ type Resolver struct {
 	Secrets     secret.Store
 	// Timeout bounds one HTTP request to a provider. Defaults to 30s.
 	Timeout time.Duration
+	// EnablePower opts in OpenStack and Proxmox PowerDriver mutations.
+	// Defaults to false so real providers stay read-only unless enabled.
+	EnablePower bool
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -76,6 +79,10 @@ func (r *Resolver) Driver(ctx context.Context, p model.Provider) (contract.Cloud
 // discovery credential is the fallback for clouds where it was granted
 // console access.
 func (r *Resolver) ConsoleDriver(ctx context.Context, p model.Provider, vmScope string) (contract.CloudDriver, error) {
+	return r.scopedDriver(ctx, p, vmScope)
+}
+
+func (r *Resolver) scopedDriver(ctx context.Context, p model.Provider, vmScope string) (contract.CloudDriver, error) {
 	if scope := mutateScope(p.Type, vmScope); scope != "" {
 		d, err := r.driverWith(ctx, p, model.PurposeMutate, scope)
 		if !errors.Is(err, ErrNoCredential) {
@@ -83,6 +90,23 @@ func (r *Resolver) ConsoleDriver(ctx context.Context, p model.Provider, vmScope 
 		}
 	}
 	return r.Driver(ctx, p)
+}
+
+// PowerDriver returns a driver for VM power operations in vmScope.
+// OpenStack and Proxmox require EnablePower to be explicitly enabled;
+// otherwise PowerDriver fails closed with contract.ErrPowerUnsupported.
+func (r *Resolver) PowerDriver(ctx context.Context, p model.Provider, vmScope string) (contract.CloudDriver, error) {
+	switch p.Type {
+	case contract.ProviderFake:
+		return r.Driver(ctx, p)
+	case contract.ProviderOpenStack, contract.ProviderProxmox:
+		if !r.EnablePower {
+			return nil, fmt.Errorf("%w for provider type %q", contract.ErrPowerUnsupported, p.Type)
+		}
+		return r.scopedDriver(ctx, p, vmScope)
+	default:
+		return nil, fmt.Errorf("%w for provider type %q", ErrNotImplemented, p.Type)
+	}
 }
 
 // mutateScope maps a VM's external scope to the credential scope of its
@@ -102,7 +126,25 @@ func mutateScope(t contract.ProviderType, vmScope string) string {
 
 func (r *Resolver) driverWith(ctx context.Context, p model.Provider, purpose model.CredentialPurpose, scope string) (contract.CloudDriver, error) {
 	if p.Type == contract.ProviderFake {
-		return New(p)
+		cacheID := p.ID + "|fake"
+		key := p.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		r.mu.Lock()
+		if c, ok := r.cache[cacheID]; ok && c.key == key {
+			r.mu.Unlock()
+			return c.driver, nil
+		}
+		r.mu.Unlock()
+		d, err := New(p)
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		if r.cache == nil {
+			r.cache = map[string]cached{}
+		}
+		r.cache[cacheID] = cached{key: key, driver: d}
+		r.mu.Unlock()
+		return d, nil
 	}
 	if p.Type != contract.ProviderOpenStack && p.Type != contract.ProviderProxmox {
 		return nil, fmt.Errorf("%w for provider type %q", ErrNotImplemented, p.Type)
@@ -123,7 +165,7 @@ func (r *Resolver) driverWith(ctx context.Context, p model.Provider, purpose mod
 	defer clear(plaintext)
 
 	cacheID := p.ID + "|" + string(purpose) + "|" + scope
-	key := p.UpdatedAt.UTC().Format(time.RFC3339Nano) + "|" + cred.ID + "|" + cred.RotatedAt.UTC().Format(time.RFC3339Nano)
+	key := fmt.Sprintf("%s|%s|%s|power=%t", p.UpdatedAt.UTC().Format(time.RFC3339Nano), cred.ID, cred.RotatedAt.UTC().Format(time.RFC3339Nano), r.EnablePower)
 	r.mu.Lock()
 	if c, ok := r.cache[cacheID]; ok && c.key == key {
 		r.mu.Unlock()
@@ -159,13 +201,13 @@ func (r *Resolver) build(p model.Provider, sec map[string]string) (contract.Clou
 	}
 	switch p.Type {
 	case contract.ProviderOpenStack:
-		cfg, err := openstack.ConfigFromSecret(openstack.Config{AuthURL: p.Endpoints[0], Region: p.RegionName, HTTPClient: client}, sec)
+		cfg, err := openstack.ConfigFromSecret(openstack.Config{AuthURL: p.Endpoints[0], Region: p.RegionName, HTTPClient: client, EnablePower: r.EnablePower}, sec)
 		if err != nil {
 			return nil, err
 		}
 		return openstack.New(cfg)
 	default:
-		cfg, err := proxmox.ConfigFromSecret(proxmox.Config{Endpoints: append([]string(nil), p.Endpoints...), HTTPClient: client}, sec)
+		cfg, err := proxmox.ConfigFromSecret(proxmox.Config{Endpoints: append([]string(nil), p.Endpoints...), HTTPClient: client, EnablePower: r.EnablePower}, sec)
 		if err != nil {
 			return nil, err
 		}

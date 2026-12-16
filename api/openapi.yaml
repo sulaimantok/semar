@@ -619,6 +619,39 @@ paths:
                 $ref: "#/components/schemas/ConsoleSession"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/vms/{id}/power:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 320
+        description: VM identifier as `<providerId>:<externalId>`, or an unambiguous `<externalId>`.
+    post:
+      tags: [vm]
+      summary: Execute a power lifecycle action on a VM
+      description: |
+        Requires an Admin or Operator role (`vm:power`) covering the VM and CSRF
+        headers. Viewers are refused with 403. Providers whose driver does not
+        implement `PowerDriver` return 501 (OpenStack and Proxmox in Phase 2 v1).
+      operationId: powerVM
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PowerActionRequest"
+      responses:
+        "200":
+          description: Resulting VM power state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMPowerResult"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/capacity:
     get:
       tags: [inventory]
@@ -778,6 +811,32 @@ components:
         websocketPath:
           type: string
           examples: [/api/v1/console/ws]
+    PowerAction:
+      type: string
+      enum: [start, stop, reboot]
+    PowerActionRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          $ref: "#/components/schemas/PowerAction"
+    VMPowerResult:
+      type: object
+      required: [providerId, externalId, action, status, changed, updatedAt]
+      properties:
+        providerId:
+          $ref: "#/components/schemas/EntityId"
+        externalId:
+          type: string
+        action:
+          $ref: "#/components/schemas/PowerAction"
+        status:
+          type: string
+        changed:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
     ResourceList:
       type: object
       required: [items]

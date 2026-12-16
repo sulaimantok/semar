@@ -14,8 +14,10 @@ import (
 
 	"github.com/sulaimantok/semar/internal/api/gen"
 	"github.com/sulaimantok/semar/internal/auth"
+	"github.com/sulaimantok/semar/internal/driver/contract"
 	"github.com/sulaimantok/semar/internal/driver/registry"
 	"github.com/sulaimantok/semar/internal/metrics"
+	"github.com/sulaimantok/semar/internal/model"
 	"github.com/sulaimantok/semar/internal/secret"
 	"github.com/sulaimantok/semar/internal/version"
 )
@@ -60,6 +62,14 @@ type Options struct {
 	Drivers DriverFactory
 	// ValidateTimeout bounds one connection check. Defaults to 15s.
 	ValidateTimeout time.Duration
+	// PowerDrivers builds drivers for VM power operations. Defaults to
+	// registry.Resolver.PowerDriver (or Drivers when Drivers is overridden).
+	PowerDrivers PowerDriverFactory
+	// PowerTimeout bounds one VM power action call. Defaults to 30s.
+	PowerTimeout time.Duration
+	// EnableProviderPower opts into OpenStack and Proxmox PowerDriver calls
+	// on the default registry.Resolver (default false).
+	EnableProviderPower bool
 	// ConsoleTokens stores console tokens; without it consoles are off.
 	ConsoleTokens ConsoleTokenStore
 	// ConsoleDrivers builds console-capable drivers. Defaults to the same
@@ -95,15 +105,28 @@ func NewHandler(opts Options) http.Handler {
 	if opts.MaxBodyBytes <= 0 {
 		opts.MaxBodyBytes = 1 << 20
 	}
-	resolver := &registry.Resolver{Secrets: opts.Secrets}
+	resolver := &registry.Resolver{Secrets: opts.Secrets, EnablePower: opts.EnableProviderPower}
 	if c, ok := opts.Credentials.(registry.CredentialOpener); ok {
 		resolver.Credentials = c
 	}
+	customDrivers := opts.Drivers != nil
 	if opts.Drivers == nil {
 		opts.Drivers = resolver.Driver
 	}
 	if opts.ConsoleDrivers == nil {
 		opts.ConsoleDrivers = resolver.ConsoleDriver
+	}
+	if opts.PowerDrivers == nil {
+		if customDrivers {
+			opts.PowerDrivers = func(ctx context.Context, p model.Provider, _ string) (contract.CloudDriver, error) {
+				return opts.Drivers(ctx, p)
+			}
+		} else {
+			opts.PowerDrivers = resolver.PowerDriver
+		}
+	}
+	if opts.PowerTimeout <= 0 {
+		opts.PowerTimeout = 30 * time.Second
 	}
 	if opts.ConsoleIdleTimeout <= 0 {
 		opts.ConsoleIdleTimeout = 15 * time.Minute

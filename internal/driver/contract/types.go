@@ -57,6 +57,7 @@ type Capabilities struct {
 	Hotplug          bool   `json:"hotplug"`
 	ConsoleVNC       bool   `json:"consoleVnc"`
 	ConsoleSerial    bool   `json:"consoleSerial"`
+	PowerOperations  bool   `json:"powerOperations"`
 }
 
 // SupportsArch reports whether arch is listed in c.Architectures.

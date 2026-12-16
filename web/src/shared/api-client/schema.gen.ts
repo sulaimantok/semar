@@ -428,6 +428,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vms/{id}/power": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM identifier as `<providerId>:<externalId>`, or an unambiguous `<externalId>`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Execute a power lifecycle action on a VM
+         * @description Requires an Admin or Operator role (`vm:power`) covering the VM and CSRF
+         *     headers. Viewers are refused with 403. Providers whose driver does not
+         *     implement `PowerDriver` return 501 (OpenStack and Proxmox in Phase 2 v1).
+         */
+        post: operations["powerVM"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/capacity": {
         parameters: {
             query?: never;
@@ -528,6 +553,20 @@ export interface components {
             expiresAt: string;
             /** @example /api/v1/console/ws */
             websocketPath: string;
+        };
+        /** @enum {string} */
+        PowerAction: "start" | "stop" | "reboot";
+        PowerActionRequest: {
+            action: components["schemas"]["PowerAction"];
+        };
+        VMPowerResult: {
+            providerId: components["schemas"]["EntityId"];
+            externalId: string;
+            action: components["schemas"]["PowerAction"];
+            status: string;
+            changed: boolean;
+            /** Format: date-time */
+            updatedAt: string;
         };
         ResourceList: {
             items: components["schemas"]["Resource"][];
@@ -1499,6 +1538,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConsoleSession"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    powerVM: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description VM identifier as `<providerId>:<externalId>`, or an unambiguous `<externalId>`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PowerActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Resulting VM power state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VMPowerResult"];
                 };
             };
             default: components["responses"]["Problem"];

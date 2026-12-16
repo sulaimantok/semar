@@ -34,7 +34,7 @@ const MinPasswordLength = 12
 // NoLocalPassword is the non-argon2id sentinel stored in users.password_hash
 // for externally authenticated (OIDC) accounts so local password login and
 // break-glass password reset never accept them.
-const NoLocalPassword = "!oidc"
+const NoLocalPassword = "!oidc" //nolint:gosec // G101: non-argon2id sentinel, not a credential
 
 // ErrWeakPassword is returned for passwords shorter than MinPasswordLength.
 var ErrWeakPassword = fmt.Errorf("password must be at least %d characters", MinPasswordLength)

@@ -36,26 +36,27 @@ func TestLoadAPIDefaults(t *testing.T) {
 	}
 	if cfg.HTTPAddr != ":8080" || cfg.LogLevel != slog.LevelInfo || cfg.ShutdownTimeout != 15*time.Second ||
 		cfg.DatabaseURL != testDBURL || !cfg.MigrateOnStart || cfg.SessionTTL != 12*time.Hour || !cfg.CookieSecure ||
-		cfg.BootstrapAdminPassword != "" || cfg.KEKID != "k1" || len(cfg.KEKs["k1"]) != 32 {
+		cfg.BootstrapAdminPassword != "" || cfg.KEKID != "k1" || len(cfg.KEKs["k1"]) != 32 || cfg.EnableProviderPower {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
 
 func TestLoadAPIOverrides(t *testing.T) {
 	cfg, err := LoadAPI(apiEnv(map[string]string{
-		"SEMAR_HTTP_ADDR":        "127.0.0.1:9000",
-		"SEMAR_LOG_LEVEL":        "debug",
-		"SEMAR_SHUTDOWN_TIMEOUT": "3s",
-		"SEMAR_DATABASE_URL":     testDBURL,
-		"SEMAR_MIGRATE_ON_START": "false",
-		"SEMAR_SESSION_TTL":      "30m",
-		"SEMAR_COOKIE_SECURE":    "false",
+		"SEMAR_HTTP_ADDR":             "127.0.0.1:9000",
+		"SEMAR_LOG_LEVEL":             "debug",
+		"SEMAR_SHUTDOWN_TIMEOUT":      "3s",
+		"SEMAR_DATABASE_URL":          testDBURL,
+		"SEMAR_MIGRATE_ON_START":      "false",
+		"SEMAR_SESSION_TTL":           "30m",
+		"SEMAR_COOKIE_SECURE":         "false",
+		"SEMAR_ENABLE_PROVIDER_POWER": "true",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.HTTPAddr != "127.0.0.1:9000" || cfg.LogLevel != slog.LevelDebug || cfg.ShutdownTimeout != 3*time.Second || cfg.MigrateOnStart ||
-		cfg.SessionTTL != 30*time.Minute || cfg.CookieSecure {
+		cfg.SessionTTL != 30*time.Minute || cfg.CookieSecure || !cfg.EnableProviderPower {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
@@ -79,6 +80,7 @@ func TestLoadAPIRejectsInvalid(t *testing.T) {
 		{"SEMAR_AUDIT_WEBHOOK_URL": "https://siem.example.com/semar", "SEMAR_AUDIT_WEBHOOK_SECRET": "short"},
 		{"SEMAR_CONSOLE_IDLE_TIMEOUT": "1s"},
 		{"SEMAR_CONSOLE_MAX_DURATION": "48h"},
+		{"SEMAR_ENABLE_PROVIDER_POWER": "yes-please"},
 	} {
 		m["SEMAR_DATABASE_URL"] = testDBURL
 		if _, ok := m["SEMAR_KEK"]; !ok {
@@ -145,7 +147,7 @@ func TestLoadAPIOIDCConfig(t *testing.T) {
 	}
 
 	// Valid enabled configuration.
-	cfg, err = LoadAPI(apiEnv(map[string]string{
+	cfg, err = LoadAPI(apiEnv(map[string]string{ //nolint:gosec // G101: test fixture
 		"SEMAR_OIDC_ENABLED":       "true",
 		"SEMAR_OIDC_ISSUER_URL":    "https://idp.example.com/realms/semar",
 		"SEMAR_OIDC_CLIENT_ID":     "semar",
@@ -165,7 +167,7 @@ func TestLoadAPIOIDCConfig(t *testing.T) {
 	}
 
 	// Missing openid in custom scopes is prepended automatically.
-	cfg, err = LoadAPI(apiEnv(map[string]string{
+	cfg, err = LoadAPI(apiEnv(map[string]string{ //nolint:gosec // G101: test fixture
 		"SEMAR_OIDC_ENABLED":         "true",
 		"SEMAR_OIDC_ISSUER_URL":      "https://idp.example.com",
 		"SEMAR_OIDC_CLIENT_ID":       "semar",
@@ -186,7 +188,7 @@ func TestLoadAPIOIDCConfig(t *testing.T) {
 }
 
 func TestLoadAPIOIDCRejectsPartialAndUnsafe(t *testing.T) {
-	secretMarker := "super-secret-value-never-leak"
+	secretMarker := "super-secret-value-never-leak" //nolint:gosec // G101: test fixture
 	cases := []map[string]string{
 		// Unset SEMAR_OIDC_ENABLED with partial OIDC vars.
 		{"SEMAR_OIDC_ISSUER_URL": "https://idp.example.com"},
@@ -212,7 +214,7 @@ func TestLoadAPIOIDCRejectsPartialAndUnsafe(t *testing.T) {
 			"SEMAR_OIDC_REDIRECT_URL": "https://semar.example.com/cb",
 			"SEMAR_OIDC_ADMIN_GROUPS": "admins",
 		},
-		{
+		{ //nolint:gosec // G101: test fixture
 			"SEMAR_OIDC_ENABLED": "true", "SEMAR_OIDC_ISSUER_URL": "https://idp.example.com",
 			"SEMAR_OIDC_CLIENT_ID": "c", "SEMAR_OIDC_CLIENT_SECRET": "bad\nsecret",
 			"SEMAR_OIDC_REDIRECT_URL": "https://semar.example.com/cb",
