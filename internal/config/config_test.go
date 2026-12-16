@@ -2,6 +2,8 @@ package config
 
 import (
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -119,5 +121,127 @@ func TestLoadAPITrustedOrigins(t *testing.T) {
 	}
 	if len(cfg.TrustedOrigins) != 2 || cfg.TrustedOrigins[0] != "https://semar.example.com" || cfg.TrustedOrigins[1] != "http://127.0.0.1:5173" {
 		t.Fatalf("TrustedOrigins = %v", cfg.TrustedOrigins)
+	}
+}
+
+func TestLoadAPIOIDCConfig(t *testing.T) {
+	// Default disabled.
+	cfg, err := LoadAPI(apiEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OIDC.Enabled {
+		t.Fatal("OIDC enabled by default")
+	}
+
+	// Explicit false with extra vars allowed (stays disabled).
+	cfg, err = LoadAPI(apiEnv(map[string]string{
+		"SEMAR_OIDC_ENABLED":    "false",
+		"SEMAR_OIDC_ISSUER_URL": "https://idp.example.com",
+	}))
+	if err != nil {
+		t.Fatalf("explicit disabled OIDC failed: %v", err)
+	}
+	if cfg.OIDC.Enabled {
+		t.Fatal("OIDC enabled when explicitly false")
+	}
+
+	// Valid enabled configuration.
+	cfg, err = LoadAPI(apiEnv(map[string]string{ //nolint:gosec // G101: test fixture
+		"SEMAR_OIDC_ENABLED":       "true",
+		"SEMAR_OIDC_ISSUER_URL":    "https://idp.example.com/realms/semar",
+		"SEMAR_OIDC_CLIENT_ID":     "semar",
+		"SEMAR_OIDC_CLIENT_SECRET": "secret-val",
+		"SEMAR_OIDC_REDIRECT_URL":  "http://localhost:8080/api/v1/auth/oidc/callback",
+		"SEMAR_OIDC_ADMIN_GROUPS":  "platform-admins, ops-leads",
+		"SEMAR_OIDC_VIEWER_GROUPS": "readonly",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.OIDC.Enabled || cfg.OIDC.DisplayName != "SSO" || cfg.OIDC.GroupsClaim != "groups" ||
+		!slices.Equal(cfg.OIDC.Scopes, []string{"openid", "profile", "email"}) ||
+		!slices.Equal(cfg.OIDC.AdminGroups, []string{"platform-admins", "ops-leads"}) ||
+		!slices.Equal(cfg.OIDC.ViewerGroups, []string{"readonly"}) {
+		t.Fatalf("unexpected OIDC config: %+v", cfg.OIDC)
+	}
+
+	// Missing openid in custom scopes is prepended automatically.
+	cfg, err = LoadAPI(apiEnv(map[string]string{ //nolint:gosec // G101: test fixture
+		"SEMAR_OIDC_ENABLED":         "true",
+		"SEMAR_OIDC_ISSUER_URL":      "https://idp.example.com",
+		"SEMAR_OIDC_CLIENT_ID":       "semar",
+		"SEMAR_OIDC_CLIENT_SECRET":   "secret-val",
+		"SEMAR_OIDC_REDIRECT_URL":    "https://semar.example.com/api/v1/auth/oidc/callback",
+		"SEMAR_OIDC_SCOPES":          "email groups",
+		"SEMAR_OIDC_DISPLAY_NAME":    "Keycloak",
+		"SEMAR_OIDC_GROUPS_CLAIM":    "realm_access.roles",
+		"SEMAR_OIDC_OPERATOR_GROUPS": "semar-ops",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.OIDC.Scopes, []string{"openid", "email", "groups"}) ||
+		cfg.OIDC.DisplayName != "Keycloak" || cfg.OIDC.GroupsClaim != "realm_access.roles" {
+		t.Fatalf("unexpected custom OIDC config: %+v", cfg.OIDC)
+	}
+}
+
+func TestLoadAPIOIDCRejectsPartialAndUnsafe(t *testing.T) {
+	secretMarker := "super-secret-value-never-leak" //nolint:gosec // G101: test fixture
+	cases := []map[string]string{
+		// Unset SEMAR_OIDC_ENABLED with partial OIDC vars.
+		{"SEMAR_OIDC_ISSUER_URL": "https://idp.example.com"},
+		{"SEMAR_OIDC_CLIENT_SECRET": secretMarker},
+		{"SEMAR_OIDC_ENABLED": "maybe"},
+		// Enabled but missing required fields.
+		{"SEMAR_OIDC_ENABLED": "true"},
+		{
+			"SEMAR_OIDC_ENABLED": "true", "SEMAR_OIDC_ISSUER_URL": "https://idp.example.com",
+			"SEMAR_OIDC_CLIENT_ID": "c", "SEMAR_OIDC_CLIENT_SECRET": secretMarker,
+			"SEMAR_OIDC_REDIRECT_URL": "https://semar.example.com/cb",
+			// No role groups mapped.
+		},
+		{
+			"SEMAR_OIDC_ENABLED": "true", "SEMAR_OIDC_ISSUER_URL": "http://idp.example.com",
+			"SEMAR_OIDC_CLIENT_ID": "c", "SEMAR_OIDC_CLIENT_SECRET": secretMarker,
+			"SEMAR_OIDC_REDIRECT_URL": "https://semar.example.com/cb",
+			"SEMAR_OIDC_ADMIN_GROUPS": "admins",
+		},
+		{
+			"SEMAR_OIDC_ENABLED": "true", "SEMAR_OIDC_ISSUER_URL": "https://idp.example.com?q=1",
+			"SEMAR_OIDC_CLIENT_ID": "c", "SEMAR_OIDC_CLIENT_SECRET": secretMarker,
+			"SEMAR_OIDC_REDIRECT_URL": "https://semar.example.com/cb",
+			"SEMAR_OIDC_ADMIN_GROUPS": "admins",
+		},
+		{ //nolint:gosec // G101: test fixture
+			"SEMAR_OIDC_ENABLED": "true", "SEMAR_OIDC_ISSUER_URL": "https://idp.example.com",
+			"SEMAR_OIDC_CLIENT_ID": "c", "SEMAR_OIDC_CLIENT_SECRET": "bad\nsecret",
+			"SEMAR_OIDC_REDIRECT_URL": "https://semar.example.com/cb",
+			"SEMAR_OIDC_ADMIN_GROUPS": "admins",
+		},
+		{
+			"SEMAR_OIDC_ENABLED": "true", "SEMAR_OIDC_ISSUER_URL": "https://idp.example.com",
+			"SEMAR_OIDC_CLIENT_ID": "c", "SEMAR_OIDC_CLIENT_SECRET": secretMarker,
+			"SEMAR_OIDC_REDIRECT_URL": "https://semar.example.com/cb#frag",
+			"SEMAR_OIDC_ADMIN_GROUPS": "admins",
+		},
+		{
+			"SEMAR_OIDC_ENABLED": "true", "SEMAR_OIDC_ISSUER_URL": "https://idp.example.com",
+			"SEMAR_OIDC_CLIENT_ID": "c", "SEMAR_OIDC_CLIENT_SECRET": secretMarker,
+			"SEMAR_OIDC_REDIRECT_URL": "https://semar.example.com/cb",
+			"SEMAR_OIDC_DISPLAY_NAME": strings.Repeat("x", 65),
+			"SEMAR_OIDC_ADMIN_GROUPS": "admins",
+		},
+	}
+	for _, m := range cases {
+		_, err := LoadAPI(apiEnv(m))
+		if err == nil {
+			t.Errorf("LoadAPI(%v) succeeded, want error", m)
+			continue
+		}
+		if strings.Contains(err.Error(), secretMarker) || strings.Contains(err.Error(), "bad\nsecret") {
+			t.Fatalf("error message leaked client secret: %v", err)
+		}
 	}
 }

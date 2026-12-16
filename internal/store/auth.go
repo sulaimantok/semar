@@ -2,13 +2,30 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sulaimantok/semar/internal/auth"
 )
+
+// ErrUserDisabled is returned when an existing disabled user signs in via OIDC.
+var ErrUserDisabled = errors.New("store: user is disabled")
+
+// OIDCIdentity identifies a user authenticated by an external OIDC provider.
+type OIDCIdentity struct {
+	Issuer            string
+	Subject           string
+	Email             string
+	PreferredUsername string
+	DisplayName       string
+}
 
 // User is a local SEMAR account. PasswordHash is never exposed by the API.
 type User struct {
@@ -169,7 +186,8 @@ func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string
 	var id string
 	err = tx.QueryRow(ctx, `
 		UPDATE users SET password_hash = $2, disabled = false, updated_at = now()
-		WHERE username = $1 RETURNING id`, username, passwordHash).Scan(&id)
+		WHERE username = $1 AND password_hash <> $3 RETURNING id`,
+		username, passwordHash, auth.NoLocalPassword).Scan(&id)
 	if err != nil {
 		return 0, mapErr(err)
 	}
@@ -178,4 +196,149 @@ func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string
 		return 0, mapErr(err)
 	}
 	return tag.RowsAffected(), mapErr(tx.Commit(ctx))
+}
+
+// UpsertOIDCUser provisions or updates the SEMAR user bound to (Issuer, Subject)
+// without ever auto-linking an existing local username, and resyncs their
+// global role bindings to roles.
+func (s *Store) UpsertOIDCUser(ctx context.Context, identity OIDCIdentity, roles []auth.Role) (User, error) {
+	if identity.Issuer == "" || identity.Subject == "" {
+		return User{}, fmt.Errorf("%w: issuer and subject are required", ErrInvalid)
+	}
+	dedupedRoles, err := normalizeRoles(roles)
+	if err != nil {
+		return User{}, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, mapErr(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`,
+		identity.Issuer, identity.Subject); err != nil {
+		return User{}, mapErr(err)
+	}
+
+	var u User
+	err = tx.QueryRow(ctx, `
+		SELECT u.id, u.username, u.password_hash, u.disabled, u.created_at
+		FROM oidc_identities oi
+		JOIN users u ON u.id = oi.user_id
+		WHERE oi.issuer = $1 AND oi.subject = $2`,
+		identity.Issuer, identity.Subject).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Disabled, &u.CreatedAt)
+
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		username, uerr := deriveOIDCUsername(identity)
+		if uerr != nil {
+			return User{}, uerr
+		}
+		u, err = createUser(ctx, tx, username, auth.NoLocalPassword)
+		if err != nil {
+			return User{}, err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO oidc_identities (issuer, subject, user_id, email, display_name)
+			VALUES ($1, $2, $3, $4, $5)`,
+			identity.Issuer, identity.Subject, u.ID, identity.Email, identity.DisplayName); err != nil {
+			return User{}, mapErr(err)
+		}
+	case err != nil:
+		return User{}, mapErr(err)
+	case u.Disabled:
+		return User{}, ErrUserDisabled
+	default:
+		if _, err := tx.Exec(ctx, `
+			UPDATE oidc_identities SET email = $3, display_name = $4, updated_at = now()
+			WHERE issuer = $1 AND subject = $2`,
+			identity.Issuer, identity.Subject, identity.Email, identity.DisplayName); err != nil {
+			return User{}, mapErr(err)
+		}
+	}
+
+	// Resync global bindings while keeping any project- or provider-scoped grants.
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM role_bindings
+		WHERE subject_type = 'user' AND subject_id = $1 AND project_id IS NULL AND provider_id IS NULL`,
+		u.ID); err != nil {
+		return User{}, mapErr(err)
+	}
+	for _, r := range dedupedRoles {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO role_bindings (subject_type, subject_id, role)
+			VALUES ('user', $1, $2)`,
+			u.ID, string(r)); err != nil {
+			return User{}, mapErr(err)
+		}
+	}
+
+	return u, mapErr(tx.Commit(ctx))
+}
+
+func normalizeRoles(roles []auth.Role) ([]auth.Role, error) {
+	if len(roles) == 0 {
+		return nil, fmt.Errorf("%w: at least one role is required", ErrInvalid)
+	}
+	out := make([]auth.Role, 0, len(roles))
+	for _, r := range roles {
+		if !r.Valid() {
+			return nil, fmt.Errorf("%w: role %q", ErrInvalid, r)
+		}
+		if !slices.Contains(out, r) {
+			out = append(out, r)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func deriveOIDCUsername(identity OIDCIdentity) (string, error) {
+	raw := identity.PreferredUsername
+	if raw == "" {
+		if local, _, ok := strings.Cut(identity.Email, "@"); ok && local != "" {
+			raw = local
+		} else {
+			raw = identity.Subject
+		}
+	}
+	slug := sanitizeUsernameSlug(raw)
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", err
+	}
+	return "oidc-" + slug + "-" + hex.EncodeToString(suffix[:]), nil
+}
+
+func sanitizeUsernameSlug(raw string) string {
+	const maxSlug = 32
+	var b strings.Builder
+	b.Grow(maxSlug)
+	prevDash := false
+	for _, r := range strings.ToLower(raw) {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+		isAllowed := isAlphaNum || r == '.' || r == '_' || r == '-'
+		if !isAllowed {
+			r = '-'
+		}
+		if r == '-' {
+			if prevDash || b.Len() == 0 {
+				continue
+			}
+			prevDash = true
+		} else {
+			prevDash = false
+		}
+		if b.Len() >= maxSlug {
+			break
+		}
+		b.WriteRune(r)
+	}
+	slug := strings.Trim(b.String(), "._-")
+	if slug == "" {
+		return "user"
+	}
+	return slug
 }

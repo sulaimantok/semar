@@ -3,14 +3,47 @@ import { Navigate, useNavigate, useSearchParams } from "react-router";
 
 import { ApiError } from "@/shared/api-client";
 
+import { useAuthProviders } from "../../hooks/use-auth-providers";
 import { useLogin } from "../../hooks/use-login";
 import { useMe } from "../../hooks/use-me";
 
 import { loginStyles as styles } from "./login.styles";
 
+const OIDC_ERROR_MESSAGES: Record<string, string> = {
+  access_denied: "Single sign-on was cancelled or denied.",
+  account_disabled: "This account is disabled. Contact an administrator.",
+  invalid_state: "Your sign-in session expired or could not be verified. Please try again.",
+  idp_error: "The identity provider returned an error. Please try again.",
+  callback_failed: "Single sign-on could not be completed. Please try again.",
+};
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /** Only same-app paths are accepted as redirect targets (no open redirect). */
 function safeNext(next: string | null): string {
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\") || hasControlChar(next)) {
+    return "/";
+  }
+  return next;
+}
+
+function oidcLoginHref(next: string): string {
+  if (next === "/") return "/api/v1/auth/oidc/login";
+  return `/api/v1/auth/oidc/login?next=${encodeURIComponent(next)}`;
+}
+
+function oidcErrorMessage(code: string | null): string | null {
+  if (!code) return null;
+  if (Object.hasOwn(OIDC_ERROR_MESSAGES, code)) {
+    return OIDC_ERROR_MESSAGES[code] ?? "Single sign-on failed. Please try again.";
+  }
+  return "Single sign-on failed. Please try again.";
 }
 
 function errorMessage(err: unknown): string {
@@ -28,8 +61,10 @@ export function LoginPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { data: me } = useMe();
+  const { data: providers } = useAuthProviders();
   const login = useLogin();
   const next = safeNext(params.get("next"));
+  const ssoError = oidcErrorMessage(params.get("oidc_error"));
 
   if (me) return <Navigate to={next} replace />;
 
@@ -37,6 +72,10 @@ export function LoginPage() {
     e.preventDefault();
     login.mutate({ username, password }, { onSuccess: () => navigate(next, { replace: true }) });
   };
+
+  const oidcEnabled = providers?.oidc.enabled === true;
+  const oidcLabel = `Sign in with ${providers?.oidc.displayName.trim() || "SSO"}`;
+  const alertText = login.isError ? errorMessage(login.error) : ssoError;
 
   return (
     <main className={styles.page}>
@@ -47,12 +86,24 @@ export function LoginPage() {
           </h1>
           <p className={styles.subtitle}>Unified cloud control plane</p>
         </header>
+        {alertText && (
+          <p className={styles.error} role="alert">
+            {alertText}
+          </p>
+        )}
+        {oidcEnabled && (
+          <div className={styles.ssoSection}>
+            <a className={styles.ssoButton} href={oidcLoginHref(next)}>
+              {oidcLabel}
+            </a>
+            <div className={styles.divider} aria-hidden="true">
+              <span className={styles.dividerLine} />
+              <span>or</span>
+              <span className={styles.dividerLine} />
+            </div>
+          </div>
+        )}
         <form className={styles.form} onSubmit={onSubmit}>
-          {login.isError && (
-            <p className={styles.error} role="alert">
-              {errorMessage(login.error)}
-            </p>
-          )}
           <label className={styles.field}>
             <span className={styles.label}>Username</span>
             <input

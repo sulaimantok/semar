@@ -51,6 +51,9 @@ var operationAccess = map[string]access{
 	"GetHealthz":           accessPublic,
 	"GetReadyz":            accessPublic,
 	"GetVersion":           accessPublic,
+	"GetAuthProviders":     accessPublic,
+	"OidcLogin":            accessPublic,
+	"OidcCallback":         accessPublic,
 	"Login":                accessPublic,
 	"Logout":               accessPublic,
 	"GetMe":                accessAuthenticated,
@@ -237,6 +240,8 @@ func (s *server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 	u, err := s.opts.Auth.UserByUsername(ctx, username)
 	ok := false
 	switch {
+	case err == nil && !u.Disabled && u.PasswordHash == auth.NoLocalPassword:
+		_, _ = auth.VerifyPassword(timingDummyHash(), req.Body.Password)
 	case err == nil && !u.Disabled:
 		ok, err = auth.VerifyPassword(u.PasswordHash, req.Body.Password)
 		if err != nil {

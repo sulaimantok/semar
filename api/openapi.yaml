@@ -55,6 +55,76 @@ paths:
                 $ref: "#/components/schemas/VersionInfo"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/auth/providers:
+    get:
+      tags: [auth]
+      summary: Enabled authentication providers
+      operationId: getAuthProviders
+      responses:
+        "200":
+          description: Authentication providers configured on this server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthProviders"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/oidc/login:
+    get:
+      tags: [auth]
+      summary: Start OIDC Authorization Code + PKCE sign-in
+      operationId: oidcLogin
+      parameters:
+        - name: next
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirects to the configured OIDC provider authorization endpoint.
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/auth/oidc/callback:
+    get:
+      tags: [auth]
+      summary: Complete OIDC Authorization Code + PKCE sign-in
+      operationId: oidcCallback
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirects back to the application with a session cookie or an error code.
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/auth/login:
     post:
       tags: [auth]
@@ -924,6 +994,22 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Credential"
+    OIDCProviderInfo:
+      type: object
+      required: [enabled, displayName]
+      properties:
+        enabled:
+          type: boolean
+        displayName:
+          type: string
+    AuthProviders:
+      type: object
+      required: [local, oidc]
+      properties:
+        local:
+          type: boolean
+        oidc:
+          $ref: "#/components/schemas/OIDCProviderInfo"
     LoginRequest:
       type: object
       required: [username, password]

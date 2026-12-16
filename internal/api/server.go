@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sulaimantok/semar/internal/api/gen"
+	"github.com/sulaimantok/semar/internal/auth"
 	"github.com/sulaimantok/semar/internal/driver/contract"
 	"github.com/sulaimantok/semar/internal/driver/registry"
 	"github.com/sulaimantok/semar/internal/metrics"
@@ -36,6 +37,11 @@ type Options struct {
 	// Auth backs login and session resolution. Without it every
 	// authenticated operation answers 401.
 	Auth AuthStore
+	// OIDC enables opt-in OpenID Connect SSO when non-nil.
+	OIDC *auth.OIDCProvider
+	// OIDCUsers provisions and updates OIDC-authenticated accounts. Defaults
+	// to Auth when it implements OIDCUserStore.
+	OIDCUsers OIDCUserStore
 	// Audit receives audit events (login, logout, every Settings mutation).
 	Audit AuditLog
 	// SessionTTL is the session lifetime. Defaults to 12h.
@@ -137,6 +143,11 @@ func NewHandler(opts Options) http.Handler {
 	if opts.ValidateTimeout <= 0 {
 		opts.ValidateTimeout = 15 * time.Second
 	}
+	if opts.OIDCUsers == nil {
+		if ou, ok := opts.Auth.(OIDCUserStore); ok {
+			opts.OIDCUsers = ou
+		}
+	}
 	log := opts.Logger
 	srv := &server{opts: opts, logins: newLoginLimiter(opts.LoginLimits), originOK: originChecker(opts.TrustedOrigins),
 		consoles: newConsoleSlots(opts.ConsolesPerUser, opts.ConsolesTotal)}
@@ -167,6 +178,7 @@ func NewHandler(opts Options) http.Handler {
 
 	h := withMetrics(opts.Metrics, mux)
 	h = withRecover(log, h)
+	h = withOIDCTxCookie(h)
 	h = withAuthentication(opts.Auth, log, h)
 	h = withCSRFProtection(opts.TrustedOrigins, h)
 	h = withBodyLimit(opts.MaxBodyBytes, h)
