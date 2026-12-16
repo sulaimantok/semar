@@ -82,6 +82,7 @@ type Driver struct {
 var (
 	_ contract.CloudDriver         = (*Driver)(nil)
 	_ contract.IncrementalVMLister = (*Driver)(nil)
+	_ contract.PowerDriver         = (*Driver)(nil)
 )
 
 // New builds a fake driver with inventory generated from cfg.
@@ -203,12 +204,13 @@ func (d *Driver) Type() contract.ProviderType { return contract.ProviderFake }
 
 func (d *Driver) Capabilities() contract.Capabilities {
 	return contract.Capabilities{
-		Architectures:  slices.Clone(d.archs),
-		FloatingIP:     true,
-		SecurityGroups: true,
-		Volumes:        true,
-		ConsoleVNC:     true,
-		ConsoleSerial:  true,
+		Architectures:   slices.Clone(d.archs),
+		FloatingIP:      true,
+		SecurityGroups:  true,
+		Volumes:         true,
+		ConsoleVNC:      true,
+		ConsoleSerial:   true,
+		PowerOperations: true,
 	}
 }
 

@@ -71,9 +71,11 @@ var operationAccess = map[string]access{
 	// Requires an Admin or Operator binding covering the VM (checked in
 	// the handler, see consoleVisibility).
 	"CreateConsoleSession": accessAuthenticated,
-	"ListCredentials":      accessAdmin,
-	"PutCredential":        accessAdmin,
-	"DeleteCredential":     accessAdmin,
+	// Requires an Admin or Operator binding with vm:power covering the VM.
+	"PowerVM":          accessAuthenticated,
+	"ListCredentials":  accessAdmin,
+	"PutCredential":    accessAdmin,
+	"DeleteCredential": accessAdmin,
 	// Scoped per caller inside the handler (visibilityFor).
 	"ListResources":         accessAuthenticated,
 	"GetProviderSyncStatus": accessAuthenticated,

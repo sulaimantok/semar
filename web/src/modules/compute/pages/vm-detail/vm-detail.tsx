@@ -5,6 +5,7 @@ import { useProjectOptions, useSiteOptions } from "@/modules/global-filter";
 import { cn } from "@/shared/utils/cn";
 import { formatAge, formatMemoryMiB } from "@/shared/utils/format";
 
+import { VmPowerControls } from "../../components/vm-power-controls";
 import { useProviders } from "../../hooks/use-providers";
 import { useVm } from "../../hooks/use-vm";
 import { vmPath } from "../../utils/vm-path";
@@ -114,6 +115,8 @@ export function VmDetailPage() {
           outside SEMAR. Kept here for its history.
         </p>
       )}
+
+      <VmPowerControls key={`${r.providerId}:${r.externalId}`} resource={r} />
 
       <div className={styles.grid}>
         <section className={styles.card} aria-labelledby="vm-where">

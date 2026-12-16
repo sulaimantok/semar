@@ -174,3 +174,90 @@ func TestUnreadableCredential(t *testing.T) {
 		t.Fatalf("decrypt failure: %v", err)
 	}
 }
+
+func TestPowerDriver(t *testing.T) {
+	ctx := context.Background()
+	r := &Resolver{}
+
+	fakeP := model.Provider{ID: "fake-p", Type: contract.ProviderFake}
+	d1, err := r.PowerDriver(ctx, fakeP, "")
+	if err != nil {
+		t.Fatalf("fake PowerDriver: %v", err)
+	}
+	if _, ok := contract.SupportsPower(d1); !ok {
+		t.Fatal("fake driver does not advertise/implement PowerDriver")
+	}
+	d2, err := r.PowerDriver(ctx, fakeP, "")
+	if err != nil || d1 != d2 {
+		t.Fatalf("fake driver not reused across PowerDriver calls: %v, same=%v", err, d1 == d2)
+	}
+
+	for _, typ := range []contract.ProviderType{contract.ProviderOpenStack, contract.ProviderProxmox} {
+		if _, err := r.PowerDriver(ctx, model.Provider{ID: "x", Type: typ}, ""); !errors.Is(err, contract.ErrPowerUnsupported) {
+			t.Fatalf("%s: got %v, want ErrPowerUnsupported", typ, err)
+		}
+	}
+	if _, err := r.PowerDriver(ctx, model.Provider{ID: "u", Type: "vmware"}, ""); !errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("unknown type: got %v, want ErrNotImplemented", err)
+	}
+}
+
+func TestPowerDriverOptIn(t *testing.T) {
+	ctx := context.Background()
+	var asked []string
+	r := &Resolver{
+		EnablePower: true,
+		Secrets:     noSecrets{},
+		Credentials: purposeOpener(func(purpose model.CredentialPurpose, scope string) (model.ProviderCredential, []byte, error) {
+			asked = append(asked, string(purpose)+" "+scope)
+			switch {
+			case purpose == model.PurposeMutate && scope == "project:proj-pay":
+				return model.ProviderCredential{ID: "mut-os"}, []byte(`{"application_credential_id":"id","application_credential_secret":"sec"}`), nil
+			case purpose == model.PurposeMutate && scope == "pool:payment":
+				return model.ProviderCredential{ID: "mut-pve"}, []byte(`{"token_id":"semar@pve!mut","token_secret":"sec"}`), nil
+			case purpose == model.PurposeDiscovery:
+				return model.ProviderCredential{ID: "disc"}, []byte(`{"token_id":"semar@pve!disc","token_secret":"sec"}`), nil
+			}
+			return model.ProviderCredential{}, nil, store.ErrNotFound
+		}),
+	}
+
+	osP := model.Provider{ID: "os-1", Type: contract.ProviderOpenStack, Endpoints: []string{"https://keystone.example.com/v3"}, RegionName: "RegionOne"}
+	pveP := model.Provider{ID: "pve-1", Type: contract.ProviderProxmox, Endpoints: []string{"https://pve.example.com:8006"}}
+
+	dOS, err := r.PowerDriver(ctx, osP, "proj-pay")
+	if err != nil {
+		t.Fatalf("openstack PowerDriver opt-in: %v", err)
+	}
+	if _, ok := contract.SupportsPower(dOS); !ok {
+		t.Fatal("openstack driver does not support power when EnablePower=true")
+	}
+
+	dPVE, err := r.PowerDriver(ctx, pveP, "pool:payment")
+	if err != nil {
+		t.Fatalf("proxmox PowerDriver opt-in: %v", err)
+	}
+	if _, ok := contract.SupportsPower(dPVE); !ok {
+		t.Fatal("proxmox driver does not support power when EnablePower=true")
+	}
+
+	// Missing mutate credential falls back to discovery credential.
+	dFallback, err := r.PowerDriver(ctx, pveP, "pool:other")
+	if err != nil {
+		t.Fatalf("proxmox fallback PowerDriver: %v", err)
+	}
+	if _, ok := contract.SupportsPower(dFallback); !ok || dFallback == dPVE {
+		t.Fatal("expected distinct fallback driver with PowerOperations=true")
+	}
+
+	wantAsked := "mutate project:proj-pay|mutate pool:payment|mutate pool:other|discovery provider"
+	if got := strings.Join(asked, "|"); got != wantAsked {
+		t.Fatalf("credentials asked = %q, want %q", got, wantAsked)
+	}
+
+	// Default Resolver still fails closed even if credentials exist.
+	rDisabled := &Resolver{Secrets: noSecrets{}, Credentials: r.Credentials}
+	if _, err := rDisabled.PowerDriver(ctx, osP, "proj-pay"); !errors.Is(err, contract.ErrPowerUnsupported) {
+		t.Fatalf("disabled resolver: got %v, want ErrPowerUnsupported", err)
+	}
+}

@@ -47,6 +47,8 @@ type Config struct {
 
 	HTTPClient *http.Client
 	Now        func() time.Time
+	// EnablePower opts into PowerDriver mutations (default false keeps the driver read-only).
+	EnablePower bool
 }
 
 // LogValue implements slog.LogValuer without exposing credentials.
@@ -168,6 +170,7 @@ type Driver struct {
 var (
 	_ contract.CloudDriver         = (*Driver)(nil)
 	_ contract.IncrementalVMLister = (*Driver)(nil)
+	_ contract.PowerDriver         = (*Driver)(nil)
 )
 
 // New returns a driver; no request is made until the first call.
@@ -214,6 +217,7 @@ func (d *Driver) Capabilities() contract.Capabilities {
 		RevertLatestOnly: true,
 		ConsoleVNC:       true,
 		ConsoleSerial:    true,
+		PowerOperations:  d.cfg.EnablePower,
 	}
 }
 
