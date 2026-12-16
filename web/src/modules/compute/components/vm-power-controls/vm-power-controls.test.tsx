@@ -411,4 +411,25 @@ describe("VmPowerControls", () => {
     fireEvent.click(dismissBtn);
     expect(screen.queryByRole("status")).toBeNull();
   });
+
+  it("applies modal transition classes and restores body scroll lock on close and unmount", async () => {
+    document.body.style.overflow = "auto";
+    const { unmount } = renderControls(baseVm, operatorMe);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.className).toContain("ui-modal-panel");
+    expect(dialog.parentElement?.className).toContain("ui-modal-backdrop");
+    expect(document.body.style.overflow).toBe("hidden");
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.style.overflow).toBe("auto");
+
+    fireEvent.click(screen.getByRole("button", { name: "Reboot" }));
+    expect(document.body.style.overflow).toBe("hidden");
+    unmount();
+    expect(document.body.style.overflow).toBe("auto");
+    document.body.style.overflow = "";
+  });
 });

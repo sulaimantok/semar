@@ -68,18 +68,33 @@ function BuildCard() {
       <h2 id="build-title" className={styles.cardTitle}>
         Build
       </h2>
-      {isPending && <p className={styles.hint}>Loading…</p>}
+      {isPending && (
+        <div className={styles.skeletonRows} role="status" aria-busy="true" aria-label="Loading build information">
+          <div className={cn(styles.skeletonRow, "w-28")} />
+          <div className={cn(styles.skeletonRow, "w-36")} />
+          <div className={cn(styles.skeletonRow, "w-32")} />
+          <div className={cn(styles.skeletonRow, "w-24")} />
+        </div>
+      )}
       {isError && <p className={styles.hint}>Build information unavailable.</p>}
       {data && (
         <dl className={styles.facts}>
           <dt className={styles.factLabel}>Version</dt>
-          <dd className={styles.factValue}>{data.version}</dd>
+          <dd className={styles.factValue} title={data.version}>
+            {data.version}
+          </dd>
           <dt className={styles.factLabel}>Commit</dt>
-          <dd className={styles.factValue}>{data.commit}</dd>
+          <dd className={styles.factValue} title={data.commit}>
+            {data.commit}
+          </dd>
           <dt className={styles.factLabel}>Platform</dt>
-          <dd className={styles.factValue}>{data.platform}</dd>
+          <dd className={styles.factValue} title={data.platform}>
+            {data.platform}
+          </dd>
           <dt className={styles.factLabel}>Go</dt>
-          <dd className={styles.factValue}>{data.goVersion}</dd>
+          <dd className={styles.factValue} title={data.goVersion}>
+            {data.goVersion}
+          </dd>
         </dl>
       )}
     </section>

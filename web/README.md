@@ -26,6 +26,7 @@ Follows a module-based architecture:
 - `src/modules/<feature>/pages/<page>/` — every route is a folder with its component, `*.styles.ts`, `index.ts` and `README.md`.
 - `src/shared/api-client/` — the only code that talks to the network. Types are generated from `../api/openapi.yaml`.
 - Server state lives in TanStack Query hooks; UI state never mirrors server data. Styles live in co-located `*.styles.ts` files, never inline.
+- UI design tokens, zero-CLS rules, worst-case string resilience, and motion constraints are documented in `../DESIGN.md`.
 
 ## Commands
 

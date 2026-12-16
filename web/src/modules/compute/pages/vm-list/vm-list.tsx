@@ -116,8 +116,14 @@ export function VmListPage() {
         <ul className={styles.chips} aria-label="Active filters">
           {chips.map((c) => (
             <li key={c.key}>
-              <button type="button" className={styles.chip} onClick={c.clear} aria-label={`Remove filter ${c.label}`}>
-                {c.label}
+              <button
+                type="button"
+                className={styles.chip}
+                onClick={c.clear}
+                aria-label={`Remove filter ${c.label}`}
+                title={c.label}
+              >
+                <span className={styles.chipLabel}>{c.label}</span>
                 <X className={styles.chipIcon} aria-hidden="true" />
               </button>
             </li>
@@ -132,7 +138,60 @@ export function VmListPage() {
       )}
 
       {vms.isPending ? (
-        <p className={styles.muted}>Loading…</p>
+        <div className={styles.tableWrap} role="status" aria-busy="true" aria-label="Loading virtual machines">
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th className={styles.th}>Name</th>
+                <th className={styles.th}>Status</th>
+                <th className={styles.th}>Provider</th>
+                <th className={styles.th}>Site</th>
+                <th className={styles.th}>Project</th>
+                <th className={styles.th}>Arch</th>
+                <th className={styles.th}>vCPU</th>
+                <th className={styles.th}>Memory</th>
+                <th className={styles.th}>IP addresses</th>
+                <th className={styles.th}>Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[0, 1, 2, 3, 4].map((rowIdx) => (
+                <tr key={rowIdx}>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-32")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-16")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-20")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-16")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-20")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-12")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-8")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-14")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-24")} />
+                  </td>
+                  <td className={styles.td}>
+                    <div className={cn(styles.skeletonBar, "w-12")} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : rows.length === 0 ? (
         <p className={styles.empty}>
           {chips.length > 0
@@ -162,13 +221,20 @@ export function VmListPage() {
                 const mem = num(vm.spec.memoryMiB);
                 const provider = lookups.provider.get(vm.providerId);
                 const siteId = provider?.siteId;
+                const displayName = vm.name || vm.externalId;
+                const providerName = provider?.name ?? vm.providerId;
+                const siteName = siteId ? (lookups.site.get(siteId) ?? siteId) : undefined;
+                const projectName = vm.projectId ? (lookups.project.get(vm.projectId) ?? vm.projectId) : undefined;
+                const ipList = ips(vm.spec.ipAddresses);
                 return (
                   <tr key={`${vm.providerId}/${vm.externalId}`}>
                     <td className={cn(styles.td, styles.name)}>
-                      <Link className={styles.link} to={vmPath(vm)}>
-                        {vm.name || vm.externalId}
-                      </Link>
-                      {vm.orphanedAt && <span className={styles.orphanBadge}>orphaned</span>}
+                      <div className={styles.nameCell}>
+                        <Link className={styles.link} to={vmPath(vm)} title={displayName}>
+                          {displayName}
+                        </Link>
+                        {vm.orphanedAt && <span className={styles.orphanBadge}>orphaned</span>}
+                      </div>
                     </td>
                     <td className={styles.td}>
                       <span className={styles.status}>
@@ -176,20 +242,22 @@ export function VmListPage() {
                         {vm.status || "unknown"}
                       </span>
                     </td>
-                    <td className={styles.td}>{provider?.name ?? vm.providerId}</td>
-                    <td className={styles.td}>{siteId ? (lookups.site.get(siteId) ?? siteId) : "—"}</td>
-                    <td className={styles.td}>
-                      {vm.projectId ? (
-                        (lookups.project.get(vm.projectId) ?? vm.projectId)
-                      ) : (
-                        <span className={styles.badge}>unassigned</span>
-                      )}
+                    <td className={styles.td} title={providerName}>
+                      {providerName}
+                    </td>
+                    <td className={styles.td} title={siteName}>
+                      {siteName ?? "—"}
+                    </td>
+                    <td className={styles.td} title={projectName}>
+                      {projectName ?? <span className={styles.badge}>unassigned</span>}
                     </td>
                     <td className={cn(styles.td, styles.mono)}>{vm.arch}</td>
-                    <td className={styles.td}>{vcpus ?? "—"}</td>
-                    <td className={styles.td}>{mem !== undefined ? formatMemoryMiB(mem) : "—"}</td>
-                    <td className={cn(styles.td, styles.mono)}>{ips(vm.spec.ipAddresses) || "—"}</td>
-                    <td className={cn(styles.td, styles.muted)} title={vm.observedAt}>
+                    <td className={cn(styles.td, styles.numeric)}>{vcpus ?? "—"}</td>
+                    <td className={cn(styles.td, styles.numeric)}>{mem !== undefined ? formatMemoryMiB(mem) : "—"}</td>
+                    <td className={cn(styles.td, styles.ipCell)} title={ipList || undefined}>
+                      {ipList || "—"}
+                    </td>
+                    <td className={cn(styles.td, styles.muted, styles.numeric)} title={vm.observedAt}>
                       {formatAge(vm.observedAt)}
                     </td>
                   </tr>

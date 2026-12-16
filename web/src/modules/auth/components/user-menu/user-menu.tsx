@@ -13,11 +13,16 @@ export function UserMenu() {
   if (!me) return null;
 
   const roles = me.roles.map((r) => (r.projectId ? `${r.role} · ${r.projectId}` : r.role)).join(", ");
+  const roleLabel = roles || "no roles";
   return (
     <div className={styles.root}>
       <div className={styles.who}>
-        <div className={styles.name}>{me.username}</div>
-        <div className={styles.role}>{roles || "no roles"}</div>
+        <div className={styles.name} title={me.username}>
+          {me.username}
+        </div>
+        <div className={styles.role} title={roleLabel}>
+          {roleLabel}
+        </div>
       </div>
       <button
         type="button"

@@ -58,17 +58,19 @@ export function GlobalFilterBar() {
           </option>
         ))}
       </select>
-      {isActive && (
-        <>
-          <span className={styles.active} role="status">
-            <span className={styles.dot} aria-hidden="true" />
-            Filter active
-          </span>
-          <button type="button" className={styles.reset} onClick={reset}>
-            Reset
-          </button>
-        </>
-      )}
+      <div className={styles.statusSlot}>
+        {isActive && (
+          <>
+            <span className={styles.active} role="status">
+              <span className={styles.dot} aria-hidden="true" />
+              Filter active
+            </span>
+            <button type="button" className={styles.reset} onClick={reset}>
+              Reset
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 }

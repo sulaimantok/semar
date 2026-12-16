@@ -110,4 +110,32 @@ describe("LoginPage", () => {
     expect(fallbackAlert.textContent).toBe("Single sign-on failed. Please try again.");
     expect(fallbackAlert.textContent).not.toContain("<script>");
   });
+
+  it("keeps the credential form anchored before async OIDC resolution and wraps long provider labels", async () => {
+    let resolveProviders: ((res: Response) => void) | undefined;
+    stubApi({
+      "GET /api/v1/auth/me": () => problem(401, "Unauthorized"),
+      "GET /api/v1/auth/providers": () =>
+        new Promise<Response>((resolve) => {
+          resolveProviders = resolve;
+        }),
+    });
+
+    renderRoutes(routes, "/login");
+
+    const submitBtn = screen.getByRole("button", { name: "Sign in" });
+    const form = submitBtn.closest("form")!;
+    expect(screen.getByTestId("sso-placeholder")).toBeTruthy();
+    expect(form.compareDocumentPosition(screen.getByTestId("sso-placeholder")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const longName = "Enterprise-Identity-Provider-Northwind-Holdings-Production";
+    resolveProviders!(json(200, { local: true, oidc: { enabled: true, displayName: longName } }));
+
+    const ssoLink = await screen.findByRole("link", { name: `Sign in with ${longName}` });
+    expect(screen.queryByTestId("sso-placeholder")).toBeNull();
+    expect(form.compareDocumentPosition(ssoLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const labelSpan = ssoLink.querySelector("span")!;
+    expect(labelSpan.className).toContain("min-w-0");
+    expect(labelSpan.className).toContain("break-words");
+  });
 });

@@ -86,7 +86,7 @@ function ConsoleSession({ providerId, externalId, kind }: { providerId: string; 
     <div className={styles.page}>
       <div className={styles.toolbar}>
         <div className={styles.titleGroup}>
-          <Link className={styles.back} to={base}>
+          <Link className={styles.back} to={base} title={name}>
             ← {name}
           </Link>
           <h1 className={styles.title}>{kind === "vnc" ? "VNC console" : "Serial console"}</h1>

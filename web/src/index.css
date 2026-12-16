@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
 /* Design tokens. Light by default, dark via the OS preference. */
 @theme {
   --color-surface: oklch(0.985 0.002 250);
@@ -12,6 +20,7 @@
   --color-warn: oklch(0.72 0.15 75);
   --color-danger: oklch(0.58 0.2 25);
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -25,6 +34,92 @@
   }
 }
 
+@layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
+
+  a[href],
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  label[for],
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+}
+
 body {
   @apply bg-surface text-text font-sans antialiased;
+}
+
+.ui-action {
+  transition-property: transform, opacity, background-color, border-color, color;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+}
+
+.ui-action:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.97);
+}
+
+/* Entrance-only via @starting-style; dialogs unmount immediately on close. */
+.ui-modal-backdrop {
+  opacity: 1;
+  transition: opacity 180ms var(--ease-out);
+}
+
+@starting-style {
+  .ui-modal-backdrop {
+    opacity: 0;
+  }
+}
+
+.ui-modal-panel {
+  opacity: 1;
+  transform: scale(1);
+  transform-origin: center;
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out);
+}
+
+@starting-style {
+  .ui-modal-panel {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-action {
+    transition-property: opacity, background-color, border-color, color;
+    transition-duration: 100ms;
+  }
+
+  .ui-action:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: none;
+  }
+
+  .ui-modal-backdrop {
+    transition-duration: 120ms;
+  }
+
+  .ui-modal-panel {
+    transform: none;
+    transition: opacity 120ms var(--ease-out);
+  }
+
+  @starting-style {
+    .ui-modal-panel {
+      opacity: 0;
+      transform: none;
+    }
+  }
 }
