@@ -239,7 +239,7 @@ func (s *server) oidcTxCookie(value string, maxAge int) *http.Cookie {
 }
 
 func (s *server) clearedOIDCTxCookie() *http.Cookie {
-	c := s.oidcTxCookie("", -1)
+	c := s.oidcTxCookie("", -1) //nolint:gosec // see oidcTxCookie
 	c.Expires = time.Unix(0, 0)
 	return c
 }

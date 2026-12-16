@@ -220,22 +220,23 @@ func newAPITestIdP(t *testing.T) *apiTestIdP {
 		})
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
-		x := make([]byte, 32)
-		y := make([]byte, 32)
-		idp.ecKey.PublicKey.X.FillBytes(x)
-		idp.ecKey.PublicKey.Y.FillBytes(y)
+		rawEC, err := idp.ecKey.PublicKey.Bytes()
+		if err != nil || len(rawEC) != 65 || rawEC[0] != 0x04 {
+			http.Error(w, "invalid EC public key", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"keys": []map[string]any{
 				{
 					"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "rsa-1",
-					"n": base64.RawURLEncoding.EncodeToString(idp.rsaKey.PublicKey.N.Bytes()),
-					"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(idp.rsaKey.PublicKey.E)).Bytes()),
+					"n": base64.RawURLEncoding.EncodeToString(idp.rsaKey.N.Bytes()),
+					"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(idp.rsaKey.E)).Bytes()),
 				},
 				{
 					"kty": "EC", "use": "sig", "alg": "ES256", "kid": "ec-1", "crv": "P-256",
-					"x": base64.RawURLEncoding.EncodeToString(x),
-					"y": base64.RawURLEncoding.EncodeToString(y),
+					"x": base64.RawURLEncoding.EncodeToString(rawEC[1:33]),
+					"y": base64.RawURLEncoding.EncodeToString(rawEC[33:65]),
 				},
 			},
 		})
@@ -558,7 +559,7 @@ func TestOIDCCallbackFailureCasesAndOpenRedirect(t *testing.T) {
 
 	// Tampered tx cookie.
 	tamperedReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/oidc/callback?code=c&state=s", nil)
-	tamperedReq.AddCookie(&http.Cookie{Name: auth.OIDCTxCookie, Value: "tampered"})
+	tamperedReq.AddCookie(&http.Cookie{Name: auth.OIDCTxCookie, Value: "tampered"}) //nolint:gosec // G124: inbound test request cookie
 	assertFail("tampered_cookie", tamperedReq, "invalid_state")
 
 	// Expired tx cookie.
@@ -569,7 +570,7 @@ func TestOIDCCallbackFailureCasesAndOpenRedirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	expiredReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/oidc/callback?code=c&state=s1", nil)
-	expiredReq.AddCookie(&http.Cookie{Name: auth.OIDCTxCookie, Value: expiredVal})
+	expiredReq.AddCookie(&http.Cookie{Name: auth.OIDCTxCookie, Value: expiredVal}) //nolint:gosec // G124: inbound test request cookie
 	assertFail("expired_cookie", expiredReq, "invalid_state")
 
 	// State mismatch.

@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rsa"
@@ -296,16 +295,11 @@ func parseP256PublicKey(xB64, yB64 string) (*ecdsa.PublicKey, error) {
 	uncompressed[0] = 0x04
 	copy(uncompressed[1+32-len(xBytes):33], xBytes)
 	copy(uncompressed[33+32-len(yBytes):65], yBytes)
-	// ecdh.P256().NewPublicKey validates that the point is on the curve and
-	// not the point at infinity.
-	if _, err := ecdh.P256().NewPublicKey(uncompressed[:]); err != nil {
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), uncompressed[:])
+	if err != nil {
 		return nil, fmt.Errorf("point not on P-256 curve: %w", err)
 	}
-	return &ecdsa.PublicKey{
-		Curve: elliptic.P256(),
-		X:     new(big.Int).SetBytes(xBytes),
-		Y:     new(big.Int).SetBytes(yBytes),
-	}, nil
+	return pub, nil
 }
 
 func readBoundedBody(r io.Reader, limit int64) ([]byte, error) {

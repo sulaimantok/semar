@@ -153,18 +153,21 @@ func rsaJWKMap(kid string, pub *rsa.PublicKey) map[string]any {
 }
 
 func ecJWKMap(kid string, pub *ecdsa.PublicKey) map[string]any {
-	x := make([]byte, 32)
-	y := make([]byte, 32)
-	pub.X.FillBytes(x)
-	pub.Y.FillBytes(y)
+	raw, err := pub.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	if len(raw) != 65 || raw[0] != 0x04 {
+		panic("unexpected P-256 public key encoding")
+	}
 	return map[string]any{
 		"kty": "EC",
 		"use": "sig",
 		"alg": "ES256",
 		"kid": kid,
 		"crv": "P-256",
-		"x":   base64.RawURLEncoding.EncodeToString(x),
-		"y":   base64.RawURLEncoding.EncodeToString(y),
+		"x":   base64.RawURLEncoding.EncodeToString(raw[1:33]),
+		"y":   base64.RawURLEncoding.EncodeToString(raw[33:65]),
 	}
 }
 
@@ -596,8 +599,8 @@ func TestOIDCJWKSRejectsWeakRSAAndInvalidECPoint(t *testing.T) {
 	idp.mu.Lock()
 	idp.jwksKeys = []map[string]any{{
 		"kty": "RSA", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(idp.rsaKey.PublicKey.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(idp.rsaKey.PublicKey.E)).Bytes()),
+		"n": base64.RawURLEncoding.EncodeToString(idp.rsaKey.N.Bytes()),
+		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(idp.rsaKey.E)).Bytes()),
 	}}
 	idp.mu.Unlock()
 	p3 := newTestProvider(t, idp, func() time.Time { return now })
