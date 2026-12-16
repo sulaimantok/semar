@@ -121,4 +121,22 @@ describe("VmConsolePage", () => {
     expect(FakeSocket.last!.protocols).toEqual(["binary", "semar.token.t-vnc"]);
     expect(kinds).toEqual(["serial", "vnc"]);
   });
+
+  it("truncates long VM back link labels and preserves full title", async () => {
+    const longName = "very-long-production-compute-instance-name-eu-west-1a.example.com";
+    stubApi({
+      "GET /api/v1/resources/pve-lab/vm/100": () =>
+        json(200, {
+          ...vm,
+          resource: { ...vm.resource, name: longName },
+        }),
+      "POST /api/v1/resources/pve-lab/vm/100/console": () =>
+        json(201, { token: "t", kind: "vnc", expiresAt: new Date().toISOString(), websocketPath: "/api/v1/console/ws" }),
+    });
+    renderRoutes([{ path: "/compute/vms/:providerId/:externalId/console/:kind", element: <VmConsolePage /> }], "/compute/vms/pve-lab/100/console/vnc");
+    const backLink = await screen.findByRole("link", { name: `← ${longName}` });
+    expect(backLink.getAttribute("title")).toBe(longName);
+    expect(backLink.className).toContain("truncate");
+    expect(backLink.className).toContain("min-w-0");
+  });
 });

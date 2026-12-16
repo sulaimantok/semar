@@ -104,4 +104,48 @@ describe("VmListPage", () => {
     fireEvent.click(within(chips).getByRole("button", { name: "Remove filter Project: Payment" }));
     expect(globalFilterStore.get()).toEqual({ siteId: "site-a" });
   });
+
+  it("handles worst-case VM strings with wrapping, title fallbacks, non-wrapping badges, and tabular numerals", async () => {
+    const longVmName = "prod-kubernetes-worker-node-eu-west-1a-compute-cluster-01.northwind-industries-holdings.example.com";
+    const longProvider = "ProxmoxClusterEuropeWestPrimaryInfrastructureProvider01";
+    const longIps = "2001:0db8:85a3:0000:0000:8a2e:0370:7334, 192.168.100.254";
+
+    stubApi({
+      "GET /api/v1/providers": () =>
+        json(200, { items: [{ id: "pve-long", name: longProvider, type: "proxmox", endpoints: [], regionName: "", fingerprint: "", createdAt: "", updatedAt: "" }] }),
+      "GET /api/v1/resources": () =>
+        json(200, {
+          items: [
+            vm("100", {
+              providerId: "pve-long",
+              name: longVmName,
+              orphanedAt: "2026-10-03T00:00:00Z",
+              spec: { vcpus: 16, memoryMiB: 32768, ipAddresses: longIps.split(", ") },
+            }),
+          ],
+        }),
+    });
+
+    renderRoutes([{ path: "/compute", element: <VmListPage /> }], "/compute");
+
+    const nameLink = await screen.findByRole("link", { name: longVmName });
+    expect(nameLink.getAttribute("title")).toBe(longVmName);
+    expect(nameLink.className).toContain("min-w-0");
+    expect(nameLink.className).toContain("[overflow-wrap:anywhere]");
+
+    const row = nameLink.closest("tr")!;
+    const orphanBadge = within(row).getByText("orphaned");
+    expect(orphanBadge.className).toContain("whitespace-nowrap");
+    expect(orphanBadge.className).toContain("shrink-0");
+
+    const unassignedBadge = within(row).getByText("unassigned");
+    expect(unassignedBadge.className).toContain("whitespace-nowrap");
+    expect(unassignedBadge.className).toContain("shrink-0");
+
+    expect(within(row).getByText(longProvider).getAttribute("title")).toBe(longProvider);
+    expect(within(row).getByText(longIps).getAttribute("title")).toBe(longIps);
+    expect(within(row).getByText("16").className).toContain("tabular-nums");
+    expect(within(row).getByText("32 GiB").className).toContain("tabular-nums");
+    expect(within(row).getByText(/s ago$/).className).toContain("tabular-nums");
+  });
 });

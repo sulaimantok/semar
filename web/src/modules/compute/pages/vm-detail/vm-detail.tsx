@@ -54,7 +54,30 @@ export function VmDetailPage() {
     </Link>
   );
 
-  if (vm.isPending) return <p className={styles.muted}>Loading…</p>;
+  if (vm.isPending) {
+    return (
+      <div className={styles.page} role="status" aria-busy="true" aria-label="Loading virtual machine">
+        {back}
+        <div className={styles.header}>
+          <div className={styles.titleGroup}>
+            <div className={styles.skeletonHeaderTitle} />
+            <div className={styles.skeletonHeaderSub} />
+          </div>
+          <div className={styles.skeletonStatus} />
+        </div>
+        <div className={styles.grid}>
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className={styles.skeletonCard} aria-hidden="true">
+              <div className={styles.skeletonTitle} />
+              <div className={cn(styles.skeletonLine, "w-3/4")} />
+              <div className={cn(styles.skeletonLine, "w-2/3")} />
+              <div className={cn(styles.skeletonLine, "w-1/2")} />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
   if (vm.isError) {
     return (
       <div className={styles.page}>
@@ -145,9 +168,9 @@ export function VmDetailPage() {
             <dt className={styles.factLabel}>Arch</dt>
             <dd className={cn(styles.factValue, styles.mono)}>{r.arch}</dd>
             <dt className={styles.factLabel}>vCPU</dt>
-            <dd className={styles.factValue}>{vcpus ?? "—"}</dd>
+            <dd className={cn(styles.factValue, styles.numeric)}>{vcpus ?? "—"}</dd>
             <dt className={styles.factLabel}>Memory</dt>
-            <dd className={styles.factValue}>{memory !== undefined ? formatMemoryMiB(memory) : "—"}</dd>
+            <dd className={cn(styles.factValue, styles.numeric)}>{memory !== undefined ? formatMemoryMiB(memory) : "—"}</dd>
             <dt className={styles.factLabel}>Image</dt>
             <dd className={cn(styles.factValue, styles.mono)}>{text(r.spec.imageId) ?? "—"}</dd>
             <dt className={styles.factLabel}>IP addresses</dt>

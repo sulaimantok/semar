@@ -63,7 +63,17 @@ export function CapacityOverview() {
           Could not load capacity.
         </p>
       )}
-      {isPending && <p className={styles.hint}>Loading…</p>}
+      {isPending && (
+        <div className={styles.grid} role="status" aria-busy="true" aria-label="Loading capacity">
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className={styles.skeletonCard} aria-hidden="true">
+              <div className={styles.skeletonTitle} />
+              <div className={styles.skeletonStat} />
+              <div className={styles.skeletonLine} />
+            </div>
+          ))}
+        </div>
+      )}
 
       {data && data.vms.total === 0 && !data.hypervisors?.total && (
         <p className={styles.empty}>

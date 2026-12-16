@@ -9,7 +9,7 @@ export const appShellStyles = {
   brandTag: "text-xs text-muted",
   nav: "flex gap-1 overflow-x-auto px-3 pb-3 md:flex-col md:overflow-visible",
   navLink:
-    "flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted transition-colors hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+    "flex min-h-11 items-center gap-3 whitespace-nowrap rounded-md px-3 py-2 text-sm text-muted hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
   navLinkActive: "bg-surface font-medium text-text",
   navIcon: "size-4 shrink-0",
   content: "flex min-w-0 flex-col",

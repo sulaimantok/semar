@@ -100,7 +100,13 @@ function SyncStatusCard({ providerId, site }: { providerId: string; site: string
       <h3 id="provider-sync" className={styles.sectionTitle}>
         Inventory sync
       </h3>
-      {status.isPending && <p className={styles.muted}>Loading…</p>}
+      {status.isPending && (
+        <div className={styles.skeletonRows} role="status" aria-busy="true" aria-label="Loading sync status">
+          <div className={cn(styles.skeletonRow, "w-24")} />
+          <div className={cn(styles.skeletonRow, "w-36")} />
+          <div className={cn(styles.skeletonRow, "w-32")} />
+        </div>
+      )}
       {status.isError && <ApiErrorAlert error={status.error} />}
       {status.data === null && (
         <p className={styles.muted}>

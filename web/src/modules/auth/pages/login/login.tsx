@@ -61,7 +61,7 @@ export function LoginPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { data: me } = useMe();
-  const { data: providers } = useAuthProviders();
+  const { data: providers, isPending: providersPending } = useAuthProviders();
   const login = useLogin();
   const next = safeNext(params.get("next"));
   const ssoError = oidcErrorMessage(params.get("oidc_error"));
@@ -86,23 +86,13 @@ export function LoginPage() {
           </h1>
           <p className={styles.subtitle}>Unified cloud control plane</p>
         </header>
-        {alertText && (
-          <p className={styles.error} role="alert">
-            {alertText}
-          </p>
-        )}
-        {oidcEnabled && (
-          <div className={styles.ssoSection}>
-            <a className={styles.ssoButton} href={oidcLoginHref(next)}>
-              {oidcLabel}
-            </a>
-            <div className={styles.divider} aria-hidden="true">
-              <span className={styles.dividerLine} />
-              <span>or</span>
-              <span className={styles.dividerLine} />
-            </div>
-          </div>
-        )}
+        <div className={styles.alertSlot}>
+          {alertText && (
+            <p className={styles.error} role="alert">
+              {alertText}
+            </p>
+          )}
+        </div>
         <form className={styles.form} onSubmit={onSubmit}>
           <label className={styles.field}>
             <span className={styles.label}>Username</span>
@@ -131,6 +121,25 @@ export function LoginPage() {
             {login.isPending ? "Signing in…" : "Sign in"}
           </button>
         </form>
+        {providersPending ? (
+          <div className={styles.ssoPlaceholder} data-testid="sso-placeholder" aria-hidden="true">
+            <div className={styles.ssoPlaceholderDivider} />
+            <div className={styles.ssoPlaceholderButton} />
+          </div>
+        ) : (
+          oidcEnabled && (
+            <div className={styles.ssoSection}>
+              <div className={styles.divider} aria-hidden="true">
+                <span className={styles.dividerLine} />
+                <span>or</span>
+                <span className={styles.dividerLine} />
+              </div>
+              <a className={styles.ssoButton} href={oidcLoginHref(next)}>
+                <span className={styles.ssoLabel}>{oidcLabel}</span>
+              </a>
+            </div>
+          )
+        )}
       </section>
     </main>
   );

@@ -154,6 +154,17 @@ export function VmPowerControls({ resource }: { resource: IResource }) {
     triggerButtonRef.current = null;
   }, [vmKey]);
 
+  const isDialogOpen = Boolean(activeConfirm);
+
+  useEffect(() => {
+    if (!isDialogOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isDialogOpen]);
+
   useEffect(() => {
     if (!activeConfirm) {
       if (wasDialogVmKeyRef.current !== null && wasDialogVmKeyRef.current === currentVmKeyRef.current) {
@@ -300,39 +311,41 @@ export function VmPowerControls({ resource }: { resource: IResource }) {
         </button>
       </div>
 
-      {isUnavailable && (
-        <p className={styles.unavailableBanner}>
-          Power controls are unavailable while this VM is in the &quot;{status}&quot; state. Start, Stop, and Reboot
-          require a running, stopped, or paused state.
-        </p>
-      )}
+      <div className={styles.feedbackSlot}>
+        {isUnavailable && (
+          <p className={styles.unavailableBanner}>
+            Power controls are unavailable while this VM is in the &quot;{status}&quot; state. Start, Stop, and Reboot
+            require a running, stopped, or paused state.
+          </p>
+        )}
 
-      {visibleFeedback?.kind === "success" && (
-        <div
-          ref={feedbackRef}
-          tabIndex={-1}
-          className={styles.successBanner}
-          role="status"
-          aria-live="polite"
-        >
-          <span>{successMessage(visibleFeedback.action, visibleFeedback.result)}</span>
-          <button
-            type="button"
-            className={styles.dismissButton}
-            aria-label="Dismiss power status message"
-            onClick={() => setFeedback(null)}
+        {visibleFeedback?.kind === "success" && (
+          <div
+            ref={feedbackRef}
+            tabIndex={-1}
+            className={styles.successBanner}
+            role="status"
+            aria-live="polite"
           >
-            Dismiss
-          </button>
-        </div>
-      )}
+            <span className={styles.feedbackText}>{successMessage(visibleFeedback.action, visibleFeedback.result)}</span>
+            <button
+              type="button"
+              className={styles.dismissButton}
+              aria-label="Dismiss power status message"
+              onClick={() => setFeedback(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
-      {visibleFeedback?.kind === "error" && (
-        <div ref={feedbackRef} tabIndex={-1} className={styles.errorBanner} role="alert">
-          <span>{errorMessage(visibleFeedback.error)}</span>
-          {requestId && <span className={styles.requestId}>Request ID: {requestId}</span>}
-        </div>
-      )}
+        {visibleFeedback?.kind === "error" && (
+          <div ref={feedbackRef} tabIndex={-1} className={styles.errorBanner} role="alert">
+            <span className={styles.feedbackText}>{errorMessage(visibleFeedback.error)}</span>
+            {requestId && <span className={styles.requestId}>Request ID: {requestId}</span>}
+          </div>
+        )}
+      </div>
 
       {activeConfirm && dialogContent && (
         <div
