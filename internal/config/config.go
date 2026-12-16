@@ -9,7 +9,24 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sulaimantok/semar/internal/auth"
 )
+
+// OIDC configures optional OpenID Connect single sign-on for semar-api.
+type OIDC struct {
+	Enabled        bool
+	IssuerURL      string
+	ClientID       string
+	ClientSecret   string
+	RedirectURL    string
+	DisplayName    string
+	Scopes         []string
+	GroupsClaim    string
+	AdminGroups    []string
+	OperatorGroups []string
+	ViewerGroups   []string
+}
 
 // API is the configuration of semar-api.
 type API struct {
@@ -48,6 +65,8 @@ type API struct {
 	// streaming. AuditWebhookSecret signs deliveries (HMAC-SHA256).
 	AuditWebhookURL    string
 	AuditWebhookSecret string
+	// OIDC holds opt-in OpenID Connect SSO settings (disabled by default).
+	OIDC OIDC
 }
 
 // LoadAPI reads SEMAR_* variables via getenv (os.Getenv in production).
@@ -150,7 +169,204 @@ func LoadAPI(getenv func(string) string) (API, error) {
 		}
 		cfg.ShutdownTimeout = d
 	}
+	oidcCfg, err := loadOIDC(getenv)
+	if err != nil {
+		return API{}, err
+	}
+	cfg.OIDC = oidcCfg
 	return cfg, nil
+}
+
+const maxOIDCDisplayNameLen = 64
+
+func loadOIDC(getenv func(string) string) (OIDC, error) {
+	otherVars := []string{
+		"SEMAR_OIDC_ISSUER_URL",
+		"SEMAR_OIDC_CLIENT_ID",
+		"SEMAR_OIDC_CLIENT_SECRET",
+		"SEMAR_OIDC_REDIRECT_URL",
+		"SEMAR_OIDC_DISPLAY_NAME",
+		"SEMAR_OIDC_SCOPES",
+		"SEMAR_OIDC_GROUPS_CLAIM",
+		"SEMAR_OIDC_ADMIN_GROUPS",
+		"SEMAR_OIDC_OPERATOR_GROUPS",
+		"SEMAR_OIDC_VIEWER_GROUPS",
+	}
+	hasOther := false
+	for _, k := range otherVars {
+		if getenv(k) != "" {
+			hasOther = true
+			break
+		}
+	}
+
+	rawEnabled := getenv("SEMAR_OIDC_ENABLED")
+	if rawEnabled == "" {
+		if hasOther {
+			return OIDC{}, errors.New("SEMAR_OIDC_ENABLED must be set explicitly when other SEMAR_OIDC_* variables are present")
+		}
+		return OIDC{}, nil
+	}
+	enabled, err := strconv.ParseBool(rawEnabled)
+	if err != nil {
+		return OIDC{}, fmt.Errorf("SEMAR_OIDC_ENABLED: %w", err)
+	}
+	if !enabled {
+		return OIDC{Enabled: false}, nil
+	}
+
+	issuer := getenv("SEMAR_OIDC_ISSUER_URL")
+	if err := validateConfigOIDCURL("SEMAR_OIDC_ISSUER_URL", issuer); err != nil {
+		return OIDC{}, err
+	}
+	clientID := getenv("SEMAR_OIDC_CLIENT_ID")
+	if err := validateNoControl("SEMAR_OIDC_CLIENT_ID", clientID); err != nil {
+		return OIDC{}, err
+	}
+	if strings.TrimSpace(clientID) == "" {
+		return OIDC{}, errors.New("SEMAR_OIDC_CLIENT_ID is required when SEMAR_OIDC_ENABLED=true")
+	}
+	clientSecret := getenv("SEMAR_OIDC_CLIENT_SECRET")
+	if clientSecret == "" {
+		return OIDC{}, errors.New("SEMAR_OIDC_CLIENT_SECRET is required when SEMAR_OIDC_ENABLED=true")
+	}
+	if hasControlChars(clientSecret) {
+		return OIDC{}, errors.New("SEMAR_OIDC_CLIENT_SECRET contains invalid control characters")
+	}
+	redirectURL := getenv("SEMAR_OIDC_REDIRECT_URL")
+	if err := validateConfigOIDCURL("SEMAR_OIDC_REDIRECT_URL", redirectURL); err != nil {
+		return OIDC{}, err
+	}
+
+	displayName := "SSO"
+	if v := getenv("SEMAR_OIDC_DISPLAY_NAME"); v != "" {
+		if err := validateNoControl("SEMAR_OIDC_DISPLAY_NAME", v); err != nil {
+			return OIDC{}, err
+		}
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" || len(trimmed) > maxOIDCDisplayNameLen {
+			return OIDC{}, fmt.Errorf("SEMAR_OIDC_DISPLAY_NAME: must be 1..%d characters", maxOIDCDisplayNameLen)
+		}
+		displayName = trimmed
+	}
+
+	scopes := []string{"openid", "profile", "email"}
+	if v := getenv("SEMAR_OIDC_SCOPES"); v != "" {
+		if err := validateNoControl("SEMAR_OIDC_SCOPES", v); err != nil {
+			return OIDC{}, err
+		}
+		parsed := splitList(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+		if len(parsed) == 0 {
+			return OIDC{}, errors.New("SEMAR_OIDC_SCOPES must not be empty")
+		}
+		hasOpenID := false
+		for _, s := range parsed {
+			if s == "openid" {
+				hasOpenID = true
+				break
+			}
+		}
+		if !hasOpenID {
+			parsed = append([]string{"openid"}, parsed...)
+		}
+		scopes = parsed
+	}
+
+	groupsClaim := "groups"
+	if v := getenv("SEMAR_OIDC_GROUPS_CLAIM"); v != "" {
+		if err := validateNoControl("SEMAR_OIDC_GROUPS_CLAIM", v); err != nil {
+			return OIDC{}, err
+		}
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" || strings.ContainsAny(trimmed, " \t") {
+			return OIDC{}, errors.New("SEMAR_OIDC_GROUPS_CLAIM must be a non-empty claim path without spaces")
+		}
+		groupsClaim = trimmed
+	}
+
+	adminGroups, err := parseGroupList("SEMAR_OIDC_ADMIN_GROUPS", getenv("SEMAR_OIDC_ADMIN_GROUPS"))
+	if err != nil {
+		return OIDC{}, err
+	}
+	operatorGroups, err := parseGroupList("SEMAR_OIDC_OPERATOR_GROUPS", getenv("SEMAR_OIDC_OPERATOR_GROUPS"))
+	if err != nil {
+		return OIDC{}, err
+	}
+	viewerGroups, err := parseGroupList("SEMAR_OIDC_VIEWER_GROUPS", getenv("SEMAR_OIDC_VIEWER_GROUPS"))
+	if err != nil {
+		return OIDC{}, err
+	}
+	if len(adminGroups)+len(operatorGroups)+len(viewerGroups) == 0 {
+		return OIDC{}, errors.New("at least one of SEMAR_OIDC_ADMIN_GROUPS, SEMAR_OIDC_OPERATOR_GROUPS, or SEMAR_OIDC_VIEWER_GROUPS must be non-empty")
+	}
+
+	return OIDC{
+		Enabled:        true,
+		IssuerURL:      issuer,
+		ClientID:       clientID,
+		ClientSecret:   clientSecret,
+		RedirectURL:    redirectURL,
+		DisplayName:    displayName,
+		Scopes:         scopes,
+		GroupsClaim:    groupsClaim,
+		AdminGroups:    adminGroups,
+		OperatorGroups: operatorGroups,
+		ViewerGroups:   viewerGroups,
+	}, nil
+}
+
+func validateConfigOIDCURL(name, raw string) error {
+	if raw == "" {
+		return fmt.Errorf("%s is required when SEMAR_OIDC_ENABLED=true", name)
+	}
+	if strings.Contains(raw, "?") {
+		return fmt.Errorf("%s: query strings are not allowed", name)
+	}
+	u, err := auth.ValidateOIDCURL(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if u.RawQuery != "" {
+		return fmt.Errorf("%s: query strings are not allowed", name)
+	}
+	return nil
+}
+
+func parseGroupList(name, raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if err := validateNoControl(name, raw); err != nil {
+		return nil, err
+	}
+	return splitList(raw, func(r rune) bool { return r == ',' }), nil
+}
+
+func splitList(raw string, sep func(rune) bool) []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(raw, sep) {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func validateNoControl(name, s string) error {
+	if hasControlChars(s) {
+		return fmt.Errorf("%s contains control characters", name)
+	}
+	return nil
 }
 
 // parseOrigins reads a comma-separated list of origins such as

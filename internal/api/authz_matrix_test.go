@@ -25,6 +25,9 @@ var matrixRequests = []struct {
 	{"GetHealthz", matrixRequest{"GET", "/healthz", ""}},
 	{"GetReadyz", matrixRequest{"GET", "/readyz", ""}},
 	{"GetVersion", matrixRequest{"GET", "/api/v1/version", ""}},
+	{"GetAuthProviders", matrixRequest{"GET", "/api/v1/auth/providers", ""}},
+	{"OidcLogin", matrixRequest{"GET", "/api/v1/auth/oidc/login", ""}},
+	{"OidcCallback", matrixRequest{"GET", "/api/v1/auth/oidc/callback", ""}},
 	// An empty body is refused before rate limiting and password hashing,
 	// so the row is identical for every caller.
 	{"Login", matrixRequest{"POST", "/api/v1/auth/login", ""}},

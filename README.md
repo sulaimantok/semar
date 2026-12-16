@@ -10,14 +10,14 @@
 |---|---|---|
 | 0 — Foundation | ADRs, CI, driver contract + Fake Driver, Temporal Lite profile (spike S4), web scaffold | Done, except the lab environment; spikes S1–S3 written, lab runs pending |
 | 1 — MVP | Unified read-only inventory and console across OpenStack and Proxmox | Feature-complete; verification against OpenStack and Proxmox labs pending. Done: PostgreSQL store, Settings API and UI, local auth + RBAC + hash-chained audit log (streamed to a webhook), write-only credentials with KEK rotation, inventory sync with orphan detection and history, project mappings (scope, tag and name rules), read-only OpenStack and Proxmox drivers, capacity overview, global Site/Project filter, VM list and detail, VNC and serial consoles, provider update and connection checks, metrics, runbooks, [security review](docs/security/v0.1.0-review.md). Next: lab verification, then `v0.1.0` |
-| 2 and later | VM day-2 operations, OIDC, observability, Kubernetes lifecycle (Cluster API) | Not started |
+| 2 and later | VM day-2 operations, OIDC, observability, Kubernetes lifecycle (Cluster API) | In progress: OIDC SSO (opt-in, ADR-0009) implemented; VM day-2, observability, and CAPI pending |
 
 ## What's Here
 
 | Component | Location | Notes |
 |---|---|---|
 | API server | `cmd/semar-api`, `internal/api` | Health/readiness/version, Settings, auth, credential and inventory endpoints; RFC 9457 errors; `X-Request-ID`; CSRF protection; 1 MiB body limit |
-| Auth | `internal/auth`, `internal/api/auth.go` | Local users (argon2id), server-side sessions, role bindings, per-operation access policies (fail closed) |
+| Auth | `internal/auth`, `internal/api/auth.go`, `internal/api/oidc.go` | Local users (argon2id), opt-in OIDC SSO (PKCE + JWKS), server-side sessions, role bindings, per-operation access policies (fail closed) |
 | Generated API layer | `internal/api/gen` | Strict `net/http` server generated from the spec (`go generate ./...`) |
 | Worker | `cmd/semar-worker`, `internal/workflow` | Temporal worker: per-provider sync Schedules reconciled with the registered providers, inventory persisted to PostgreSQL, AES-256-GCM payload codec with key rotation |
 | OpenAPI contract | `api/openapi.yaml` | Source of truth for the frontend ↔ backend contract |
@@ -31,7 +31,7 @@
 | Web UI | `web/` | React + Vite + TypeScript + Tailwind; sign-in, global Site/Project filter, Overview (API status, capacity), Compute (VM list and detail), Settings (providers, sites, projects, mappings, credentials); module-based layout, API types generated from the spec (see `web/README.md`) |
 | Store | `internal/store`, `internal/model`, `internal/secret` | PostgreSQL (pgx) with embedded goose migrations: sites, projects, providers, project mappings, users, sessions, role bindings, append-only hash-chained audit log, inventory cache with change history and sync status; credentials sealed with envelope encryption (ADR-0004) |
 | Lite profile | `deploy/compose/` | PostgreSQL + Temporal + UI + SEMAR (development only) |
-| ADRs & spikes | `docs/adr/`, `docs/spikes/` | ADR-0001 … ADR-0007, spikes S1–S4 |
+| ADRs & spikes | `docs/adr/`, `docs/spikes/` | ADR-0001 … ADR-0007, ADR-0009, spikes S1–S4 |
 | Runbooks | `docs/runbooks/` | Database roles, key rotation, break-glass, backup and restore, [lab verification](docs/runbooks/lab-verification.md) |
 | Console proxy | `internal/console`, `internal/api/console.go` | WebSocket bridge to provider consoles: RFB auth relay, Proxmox termproxy framing, limits, audit |
 | Audit streaming | `internal/auditsink` | Signed, ordered, at-least-once delivery of the audit log to a webhook |
@@ -92,6 +92,8 @@ The full contract is [`api/openapi.yaml`](api/openapi.yaml).
 | Endpoint | Access |
 |---|---|
 | `GET /healthz`, `GET /readyz`, `GET /api/v1/version` | public |
+| `GET /api/v1/auth/providers` | public; enabled auth methods and OIDC display name |
+| `GET /api/v1/auth/oidc/login`, `GET /api/v1/auth/oidc/callback` | public; OIDC Authorization Code + PKCE login and callback (404 when disabled) |
 | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` | public |
 | `GET /api/v1/auth/me` | signed in |
 | `GET /api/v1/sites`, `/projects`, `/projects/{id}/mappings`, `/providers`, `/providers/{id}` | signed in |
@@ -108,6 +110,8 @@ The full contract is [`api/openapi.yaml`](api/openapi.yaml).
 ### Authentication and audit
 
 Sign in with `POST /api/v1/auth/login`; the API sets an HttpOnly, SameSite=Strict session cookie. State-changing requests must carry an `X-Requested-By` header, and a browser `Origin` must match the request's host — or, behind a reverse proxy that rewrites `Host`, one of `SEMAR_TRUSTED_ORIGINS` (CSRF protection). Every operation in the spec has an access policy (public, authenticated or admin); operations without one are refused.
+
+Optional OIDC single sign-on (`SEMAR_OIDC_ENABLED=true`, off by default; [ADR-0009](docs/adr/0009-oidc-authentication.md)) uses Authorization Code + PKCE (`S256`) with lazy cached discovery, pure Go stdlib `RS256`/`ES256` JWKS verification, separate `(issuer, subject)` identity bindings (`oidc_identities`, no auto-linking to local usernames), and fail-closed group-to-role mapping (`SEMAR_OIDC_*_GROUPS`). Local `argon2id` login and `semar-api reset-password` break-glass recovery remain completely intact even when the IdP is unreachable; `reset-password` applies only to local accounts.
 
 Logins, logouts and every Settings change are written to an append-only, hash-chained audit log. Verify it with:
 
@@ -150,6 +154,17 @@ A lost local password is reset with `semar-api reset-password <username>` (new p
 | `SEMAR_METRICS_ADDR` | — | Listen address of a separate `/metrics` listener (e.g. `127.0.0.1:9090`); off when empty |
 | `SEMAR_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `SEMAR_SHUTDOWN_TIMEOUT` | `15s` | Graceful shutdown limit |
+| `SEMAR_OIDC_ENABLED` | `false` | Enables opt-in OIDC SSO (`GET /api/v1/auth/oidc/login` and `/callback`) |
+| `SEMAR_OIDC_ISSUER_URL` | — | OIDC issuer base URL (`https://`, or loopback `http://` for local tests); required when OIDC is enabled |
+| `SEMAR_OIDC_CLIENT_ID` | — | OIDC confidential client ID; required when OIDC is enabled |
+| `SEMAR_OIDC_CLIENT_SECRET` | — | OIDC confidential client secret; required when OIDC is enabled |
+| `SEMAR_OIDC_REDIRECT_URL` | — | Registered callback URL (`…/api/v1/auth/oidc/callback`); required when OIDC is enabled |
+| `SEMAR_OIDC_DISPLAY_NAME` | `SSO` | Button label shown on the sign-in page (`Sign in with <displayName>`) |
+| `SEMAR_OIDC_SCOPES` | `openid profile email` | Space- or comma-separated OIDC scopes requested at authorize time |
+| `SEMAR_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim name or dot-path (e.g. `realm_access.roles`) carrying group memberships |
+| `SEMAR_OIDC_ADMIN_GROUPS` | — | Comma-separated IdP groups mapped to global `admin` (at least one role group list is required when enabled) |
+| `SEMAR_OIDC_OPERATOR_GROUPS` | — | Comma-separated IdP groups mapped to global `operator` |
+| `SEMAR_OIDC_VIEWER_GROUPS` | — | Comma-separated IdP groups mapped to global `viewer` |
 
 `semar-worker`:
 

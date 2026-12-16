@@ -64,4 +64,50 @@ describe("LoginPage", () => {
     fillAndSubmit("admin", "correct-password");
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
+
+  it("hides SSO button when OIDC is disabled", async () => {
+    stubApi({
+      "GET /api/v1/auth/me": () => problem(401, "Unauthorized"),
+      "GET /api/v1/auth/providers": () => json(200, { local: true, oidc: { enabled: false, displayName: "" } }),
+    });
+    renderRoutes(routes, "/login");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy());
+    expect(screen.queryByRole("link", { name: /Sign in with/ })).toBeNull();
+  });
+
+  it("renders SSO link with custom displayName and safe next forwarding", async () => {
+    stubApi({
+      "GET /api/v1/auth/me": () => problem(401, "Unauthorized"),
+      "GET /api/v1/auth/providers": () => json(200, { local: true, oidc: { enabled: true, displayName: "Keycloak" } }),
+    });
+    renderRoutes(routes, "/login?next=%2Fcompute");
+    const ssoLink = await screen.findByRole("link", { name: "Sign in with Keycloak" });
+    expect(ssoLink.getAttribute("href")).toBe("/api/v1/auth/oidc/login?next=%2Fcompute");
+  });
+
+  it("defaults SSO label and strips unsafe next targets", async () => {
+    stubApi({
+      "GET /api/v1/auth/me": () => problem(401, "Unauthorized"),
+      "GET /api/v1/auth/providers": () => json(200, { local: true, oidc: { enabled: true, displayName: "" } }),
+    });
+    renderRoutes(routes, "/login?next=%2F%2Fevil.example");
+    const ssoLink = await screen.findByRole("link", { name: "Sign in with SSO" });
+    expect(ssoLink.getAttribute("href")).toBe("/api/v1/auth/oidc/login");
+  });
+
+  it("maps oidc_error safely via static messages without reflecting raw query text", async () => {
+    stubApi({
+      "GET /api/v1/auth/me": () => problem(401, "Unauthorized"),
+      "GET /api/v1/auth/providers": () => json(200, { local: true, oidc: { enabled: true, displayName: "SSO" } }),
+    });
+    renderRoutes(routes, "/login?oidc_error=access_denied");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Single sign-on was cancelled or denied.");
+
+    cleanup();
+    renderRoutes(routes, "/login?oidc_error=%3Cscript%3Ealert(1)%3C%2Fscript%3E");
+    const fallbackAlert = await screen.findByRole("alert");
+    expect(fallbackAlert.textContent).toBe("Single sign-on failed. Please try again.");
+    expect(fallbackAlert.textContent).not.toContain("<script>");
+  });
 });

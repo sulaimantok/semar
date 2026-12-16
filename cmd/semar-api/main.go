@@ -87,6 +87,25 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var oidcProvider *auth.OIDCProvider
+	if cfg.OIDC.Enabled {
+		oidcProvider, err = auth.NewOIDCProvider(auth.OIDCConfig{
+			IssuerURL:      cfg.OIDC.IssuerURL,
+			ClientID:       cfg.OIDC.ClientID,
+			ClientSecret:   cfg.OIDC.ClientSecret,
+			RedirectURL:    cfg.OIDC.RedirectURL,
+			DisplayName:    cfg.OIDC.DisplayName,
+			Scopes:         cfg.OIDC.Scopes,
+			GroupsClaim:    cfg.OIDC.GroupsClaim,
+			AdminGroups:    cfg.OIDC.AdminGroups,
+			OperatorGroups: cfg.OIDC.OperatorGroups,
+			ViewerGroups:   cfg.OIDC.ViewerGroups,
+		})
+		if err != nil {
+			return fmt.Errorf("oidc config: %w", err)
+		}
+		log.Info("OIDC SSO enabled", "display_name", oidcProvider.DisplayName())
+	}
 	if !cfg.CookieSecure {
 		log.Warn("session cookie is not Secure; use only on localhost over plain HTTP")
 	}
@@ -125,6 +144,7 @@ func run() error {
 			Checks:             map[string]api.ReadinessCheck{"database": st.Ping, "schema": st.CheckSchema},
 			Settings:           st,
 			Auth:               st,
+			OIDC:               oidcProvider,
 			Audit:              st,
 			SessionTTL:         cfg.SessionTTL,
 			CookieSecure:       cfg.CookieSecure,

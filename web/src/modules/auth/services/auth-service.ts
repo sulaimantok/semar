@@ -1,6 +1,14 @@
 import { ApiError, apiClient, isProblem, type components } from "@/shared/api-client";
 
 export type IMe = components["schemas"]["Me"];
+export type IAuthProviders = components["schemas"]["AuthProviders"];
+
+/** Public auth capabilities and OIDC display metadata. */
+export async function fetchAuthProviders(): Promise<IAuthProviders> {
+  const { data, error, response } = await apiClient.GET("/api/v1/auth/providers");
+  if (data) return data;
+  throw new ApiError(response.status, isProblem(error) ? error : undefined);
+}
 
 /** The signed-in user, or null when there is no valid session. */
 export async function fetchMe(): Promise<IMe | null> {

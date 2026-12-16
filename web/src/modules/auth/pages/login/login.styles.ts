@@ -12,4 +12,9 @@ export const loginStyles = {
   error: "rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger",
   submit:
     "rounded-md bg-accent px-3 py-2 text-sm font-medium text-white hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60",
+  ssoSection: "flex flex-col gap-3",
+  ssoButton:
+    "inline-flex min-h-11 w-full cursor-pointer items-center justify-center rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium text-text transition-colors hover:bg-border/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+  divider: "flex items-center gap-3 text-xs text-muted",
+  dividerLine: "h-px flex-1 bg-border",
 } as const;

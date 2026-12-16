@@ -14,4 +14,4 @@ export { useMe } from "./hooks/use-me";
 export { canOperate, isGlobalAdmin } from "./utils/roles";
 
 // Types
-export type { IMe } from "./services/auth-service";
+export type { IAuthProviders, IMe } from "./services/auth-service";

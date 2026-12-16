@@ -207,3 +207,74 @@ func TestResetPasswordEnablesAndEndsSessions(t *testing.T) {
 		t.Fatalf("unknown user: %v", err)
 	}
 }
+
+func TestUpsertOIDCUserAndBreakGlassGuard(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+
+	// Seed a local "alice" account; OIDC login with preferred_username="alice"
+	// must NOT link to it.
+	localAlice, err := st.CreateUser(ctx, "alice", "$argon2id$local-hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id := store.OIDCIdentity{
+		Issuer:            "https://idp.example.com",
+		Subject:           "sub-alice-1",
+		Email:             "alice@example.com",
+		PreferredUsername: "alice",
+		DisplayName:       "Alice",
+	}
+
+	// Empty roles rejected fail-closed.
+	if _, err := st.UpsertOIDCUser(ctx, id, nil); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("empty roles: got %v, want ErrInvalid", err)
+	}
+
+	oidcAlice, err := st.UpsertOIDCUser(ctx, id, []auth.Role{auth.RoleAdmin, auth.RoleViewer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oidcAlice.ID == localAlice.ID || oidcAlice.Username == "alice" || oidcAlice.PasswordHash != auth.NoLocalPassword {
+		t.Fatalf("unexpected OIDC user: %+v (local=%+v)", oidcAlice, localAlice)
+	}
+
+	// Break-glass reset-password must refuse OIDC users.
+	if _, err := st.ResetPassword(ctx, oidcAlice.Username, "$argon2id$new"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("ResetPassword on OIDC user = %v, want ErrNotFound", err)
+	}
+
+	// Add a project-scoped binding and verify global role resync preserves it.
+	if _, err := st.CreateProject(ctx, projectModel("payment")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateRoleBinding(ctx, oidcAlice.ID, auth.RoleBinding{Role: auth.RoleOperator, ProjectID: "payment"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second login demotes global roles to viewer only.
+	again, err := st.UpsertOIDCUser(ctx, id, []auth.Role{auth.RoleViewer})
+	if err != nil || again.ID != oidcAlice.ID {
+		t.Fatalf("second UpsertOIDCUser = %+v, %v", again, err)
+	}
+	_, tokHash, _ := auth.NewSessionToken()
+	if err := st.CreateSession(ctx, tokHash, oidcAlice.ID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.PrincipalForSession(ctx, tokHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.IsGlobalAdmin() || len(p.Bindings) != 2 {
+		t.Fatalf("bindings after demotion = %+v, want [project operator, global viewer]", p.Bindings)
+	}
+
+	// Disabled OIDC user is rejected.
+	if err := st.SetUserDisabled(ctx, oidcAlice.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertOIDCUser(ctx, id, []auth.Role{auth.RoleViewer}); !errors.Is(err, store.ErrUserDisabled) {
+		t.Fatalf("disabled OIDC user = %v, want ErrUserDisabled", err)
+	}
+}

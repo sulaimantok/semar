@@ -31,6 +31,11 @@ const (
 // MinPasswordLength is enforced for every password SEMAR stores.
 const MinPasswordLength = 12
 
+// NoLocalPassword is the non-argon2id sentinel stored in users.password_hash
+// for externally authenticated (OIDC) accounts so local password login and
+// break-glass password reset never accept them.
+const NoLocalPassword = "!oidc"
+
 // ErrWeakPassword is returned for passwords shorter than MinPasswordLength.
 var ErrWeakPassword = fmt.Errorf("password must be at least %d characters", MinPasswordLength)
 
