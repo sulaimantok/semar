@@ -51,7 +51,7 @@ Operational tools are used dozens to hundreds of times per day. Restraint is man
 - **Composite-only motion:** Animate only `transform` and `opacity` (plus color properties for button/link state). Never animate layout or paint properties (`width`, `height`, `margin`, `padding`, `top`, `left`, `box-shadow`).
 - **Timing & easing tokens:**
   - Define `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)` in `web/src/index.css`. Never use `ease-in` for UI interactions.
-  - Confirmation modals (`VmPowerControls` Stop/Reboot) animate `opacity` (`0 -> 1`) and `transform` (`scale(0.95) -> 1`, never `scale(0)`) with `transform-origin: center` over `150–200ms` using `var(--ease-out)`, paired with a body scroll lock that cleans up on close and unmount.
+  - Confirmation modals (`VmPowerControls` Stop/Reboot) animate on **entrance only** via `@starting-style` (`opacity: 0 -> 1`, `transform: scale(0.95) -> 1`, never `scale(0)`, `transform-origin: center`, `180ms` within the `150–200ms` budget using `var(--ease-out)`) and unmount synchronously on close with **0 exit animation** (on Cancel, Escape, backdrop click, request completion, or VM switch) to avoid leaving interactive DOM or closing-timer races on destructive confirmations, paired with a body scroll lock that cleans up on close and unmount.
   - Action buttons provide crisp press feedback (`:active { transform: scale(0.97); }`) when enabled.
 - **Pointer & reduced-motion gating:**
   - Gate hover styles behind `@media (hover: hover) and (pointer: fine)` so touch devices do not get sticky hover states.
