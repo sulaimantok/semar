@@ -221,7 +221,7 @@ texts are in web/node_modules after "npm ci":
   @tanstack/react-query 5.104.2, @xterm/addon-fit 0.11.0, @xterm/xterm 6.0.0,
   clsx 2.1.1, cookie-es 3.1.1, openapi-fetch 0.17.0,
   openapi-typescript-helpers 0.1.0, react 19.3.0, react-dom 19.3.0,
-  react-router 8.4.0, scheduler 0.28.0, tailwind-merge 3.7.0,
+  react-router 8.5.1, scheduler 0.28.0, tailwind-merge 3.7.0,
   tailwindcss 4.3.3 (its base styles are part of the built CSS)
 
 Anyone who publishes a built bundle must ship these notices with it.
