@@ -16,6 +16,7 @@ import (
 	"github.com/sulaimantok/semar/internal/driver/fake"
 	"github.com/sulaimantok/semar/internal/driver/registry"
 	"github.com/sulaimantok/semar/internal/metrics"
+	"github.com/sulaimantok/semar/internal/model"
 	"github.com/sulaimantok/semar/internal/requestid"
 	"github.com/sulaimantok/semar/internal/store"
 )
@@ -129,7 +130,7 @@ func (r *recordingInventory) ApplySnapshot(_ context.Context, snap store.Snapsho
 	return store.SyncResult{Created: len(snap.Resources)}, nil
 }
 
-func (r *recordingInventory) RecordSyncFailure(_ context.Context, providerID, reason string) (store.SyncHealth, error) {
+func (r *recordingInventory) RecordSyncFailure(_ context.Context, providerID string, _ time.Time, reason string) (store.SyncHealth, error) {
 	r.failures = append(r.failures, providerID+": "+reason)
 	return store.SyncDegraded, nil
 }
@@ -234,9 +235,9 @@ func TestUnimplementedDriverIsNotRetried(t *testing.T) {
 }
 
 // resolverFunc adapts a function to DriverResolver.
-type resolverFunc func(ctx context.Context, providerID string) (contract.CloudDriver, error)
+type resolverFunc func(ctx context.Context, providerID string) (contract.CloudDriver, model.Provider, error)
 
-func (f resolverFunc) Driver(ctx context.Context, providerID string) (contract.CloudDriver, error) {
+func (f resolverFunc) Driver(ctx context.Context, providerID string) (contract.CloudDriver, model.Provider, error) {
 	return f(ctx, providerID)
 }
 
@@ -246,8 +247,8 @@ func TestSyncWithoutCredentialIsSkippedAndRecorded(t *testing.T) {
 	env := s.NewTestWorkflowEnvironment()
 	env.RegisterWorkflow(SyncProviderWorkflow)
 	env.RegisterActivity(&Activities{
-		Drivers: resolverFunc(func(context.Context, string) (contract.CloudDriver, error) {
-			return nil, fmt.Errorf("%w: none stored: %w", registry.ErrNoCredential, contract.ErrUnauthorized)
+		Drivers: resolverFunc(func(_ context.Context, id string) (contract.CloudDriver, model.Provider, error) {
+			return nil, model.Provider{ID: id}, fmt.Errorf("%w: none stored: %w", registry.ErrNoCredential, contract.ErrUnauthorized)
 		}),
 		Inventory: inv,
 	})

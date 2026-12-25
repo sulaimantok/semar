@@ -278,7 +278,13 @@ export interface paths {
         get: operations["getProvider"];
         put?: never;
         post?: never;
-        /** Remove a provider (soft delete; history is kept) */
+        /**
+         * Remove a provider and everything recorded about it
+         * @description Permanently deletes the provider with its credentials, project
+         *     mappings, role bindings, resources, resource history and sync status.
+         *     Nothing at the cloud changes, and the audit log keeps its events. The
+         *     ID can be registered again and starts empty.
+         */
         delete: operations["deleteProvider"];
         options?: never;
         head?: never;

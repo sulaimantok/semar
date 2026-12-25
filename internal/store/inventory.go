@@ -49,8 +49,11 @@ type ObservedResource struct {
 // complete: resources missing from it count as missed by this sync.
 type Snapshot struct {
 	ProviderID string
-	ObservedAt time.Time
-	Resources  []ObservedResource
+	// ProviderCreatedAt is the CreatedAt of the provider that was read, which
+	// tells it from a later one with the same ID. Zero skips the check.
+	ProviderCreatedAt time.Time
+	ObservedAt        time.Time
+	Resources         []ObservedResource
 }
 
 // SyncResult summarises what ApplySnapshot changed.
@@ -84,6 +87,8 @@ type existingResource struct {
 
 // ApplySnapshot writes a provider's snapshot to the inventory cache in one
 // transaction (roadmap §3.6):
+//   - snapshots of a provider removed since it was read are rejected with
+//     ErrNotFound, even when its ID was registered again;
 //   - snapshots not newer than the last applied one are rejected;
 //   - resources leased by a workflow are left untouched;
 //   - project ownership is re-derived from project_mappings (exact scope,
@@ -122,12 +127,14 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap Snapshot, orphanAfter in
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('semar.sync.' || $1))`, snap.ProviderID); err != nil {
 		return res, mapErr(err)
 	}
-	var active bool
+	// The row lock makes a concurrent DeleteProvider wait for this
+	// transaction, so it also deletes what is written here.
+	var createdAt time.Time
 	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM providers WHERE id = $1 AND deleted_at IS NULL)`, snap.ProviderID).Scan(&active); err != nil {
+		`SELECT created_at FROM providers WHERE id = $1 AND deleted_at IS NULL FOR KEY SHARE`, snap.ProviderID).Scan(&createdAt); err != nil {
 		return res, mapErr(err)
 	}
-	if !active {
+	if !snap.ProviderCreatedAt.IsZero() && !snap.ProviderCreatedAt.Equal(createdAt) {
 		return res, ErrNotFound
 	}
 	var last *time.Time
@@ -312,20 +319,27 @@ const maxSyncErrorLen = 500
 
 // RecordSyncFailure counts a failed sync and returns the resulting status:
 // degraded after the first failure, unreachable after unreachableAfter.
-func (s *Store) RecordSyncFailure(ctx context.Context, providerID, reason string) (SyncHealth, error) {
+// providerCreatedAt has the meaning of Snapshot.ProviderCreatedAt; a provider
+// that is gone is ErrNotFound.
+func (s *Store) RecordSyncFailure(ctx context.Context, providerID string, providerCreatedAt time.Time, reason string) (SyncHealth, error) {
 	if len(reason) > maxSyncErrorLen {
 		reason = reason[:maxSyncErrorLen]
+	}
+	var createdAt *time.Time
+	if !providerCreatedAt.IsZero() {
+		createdAt = &providerCreatedAt
 	}
 	var status string
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO provider_sync_status (provider_id, status, last_attempt_at, consecutive_failures, last_error)
-		VALUES ($1, 'degraded', now(), 1, $2)
+		SELECT id, 'degraded', now(), 1, $2 FROM providers
+		WHERE id = $1 AND deleted_at IS NULL AND ($4::timestamptz IS NULL OR created_at = $4)
 		ON CONFLICT (provider_id) DO UPDATE SET
 		  last_attempt_at = now(),
 		  consecutive_failures = provider_sync_status.consecutive_failures + 1,
 		  last_error = EXCLUDED.last_error,
 		  status = CASE WHEN provider_sync_status.consecutive_failures + 1 >= $3 THEN 'unreachable' ELSE 'degraded' END
-		RETURNING status`, providerID, reason, unreachableAfter).Scan(&status)
+		RETURNING status`, providerID, reason, unreachableAfter, createdAt).Scan(&status)
 	return SyncHealth(status), mapErr(err)
 }
 

@@ -17,6 +17,7 @@ func TestConsoleTokensAreSingleUseAndBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, _ := st.UserByUsername(ctx, "admin")
+	mustCreate(t, st, provider("pve-lab", "fp"))
 	tok := store.ConsoleToken{TokenHash: []byte("t1"), UserID: u.ID, SessionHash: []byte("s1"),
 		ProviderID: "pve-lab", ExternalID: "100", Kind: "vnc", ExpiresAt: time.Now().Add(30 * time.Second)}
 	if err := st.CreateConsoleToken(ctx, tok); err != nil {

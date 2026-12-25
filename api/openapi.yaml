@@ -397,7 +397,12 @@ paths:
           $ref: "#/components/responses/Problem"
     delete:
       tags: [settings]
-      summary: Remove a provider (soft delete; history is kept)
+      summary: Remove a provider and everything recorded about it
+      description: |
+        Permanently deletes the provider with its credentials, project
+        mappings, role bindings, resources, resource history and sync status.
+        Nothing at the cloud changes, and the audit log keeps its events. The
+        ID can be registered again and starts empty.
       operationId: deleteProvider
       responses:
         "204":

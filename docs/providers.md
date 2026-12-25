@@ -55,8 +55,6 @@ After a failed sync a provider is `degraded`. After three failures in a row it i
 
 `GET /api/v1/resources` and the web UI read these saved rows, never the provider. [Visibility](authentication.md#visibility) explains who sees what.
 
-Removing a provider stops its sync but leaves its resources in the lists and totals. Its ID cannot be used again. You can register the same cloud under a new ID, but its VMs then show up twice.
-
 The overview page adds up capacity from the same rows. This one uses made-up data from Fake providers:
 
 <img src="images/overview.png" alt="Overview page: API status, and vCPU and memory in use compared with what the hypervisors have, from Fake providers" width="840">
@@ -101,3 +99,15 @@ The buttons are on the VM page, shown here for a Fake VM:
 Edit a provider in place with **Edit** on its page or `PATCH /api/v1/providers/{id}`. Do not register it twice. Its ID and type are fixed, and it cannot be pointed at another provider's cloud. Changing endpoints or region clears the last connection check. Moving it to another site moves its schedule to that site's worker within one `SEMAR_SCHEDULE_RECONCILE_INTERVAL`.
 
 **Check connection**, or `POST /api/v1/providers/{id}/validate`, asks the cloud for its identity and highest API versions and records them. Two providers can never share a cloud identity, which also catches one cloud registered under two URLs. Provider error details go to the server log. Clients only see the kind of error: refused credentials, unreachable, or timeout. The check does not list any inventory, so it can pass with a role that is too weak to sync.
+
+### Removing a provider
+
+**Remove provider** on its page, or `DELETE /api/v1/providers/{id}`, permanently deletes the provider and everything SEMAR recorded about it: credentials, project mappings, role bindings for that provider, resources, their change history, and sync status. Nothing at the cloud changes.
+
+- The audit log keeps every event, including the removal.
+- A sync that is still running cannot save anything afterwards. An open console closes within a minute.
+- The same ID or the same cloud can be registered again. It starts empty, so store its credential and create its mappings and role bindings again.
+
+To keep the history, back up the database first ([backup and restore](runbooks/backup-restore.md)).
+
+Upgrading from a build without this behavior also deletes what was left of providers removed earlier.

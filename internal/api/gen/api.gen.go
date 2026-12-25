@@ -779,7 +779,7 @@ type ServerInterface interface {
 	// CreateProvider Register a provider
 	// (POST /api/v1/providers)
 	CreateProvider(w http.ResponseWriter, r *http.Request)
-	// DeleteProvider Remove a provider (soft delete; history is kept)
+	// DeleteProvider Remove a provider and everything recorded about it
 	// (DELETE /api/v1/providers/{providerId})
 	DeleteProvider(w http.ResponseWriter, r *http.Request, providerId ProviderId)
 	// GetProvider Get a provider
@@ -3206,7 +3206,7 @@ type StrictServerInterface interface {
 	// CreateProvider Register a provider
 	// (POST /api/v1/providers)
 	CreateProvider(ctx context.Context, request CreateProviderRequestObject) (CreateProviderResponseObject, error)
-	// DeleteProvider Remove a provider (soft delete; history is kept)
+	// DeleteProvider Remove a provider and everything recorded about it
 	// (DELETE /api/v1/providers/{providerId})
 	DeleteProvider(ctx context.Context, request DeleteProviderRequestObject) (DeleteProviderResponseObject, error)
 	// GetProvider Get a provider

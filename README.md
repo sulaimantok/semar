@@ -170,8 +170,8 @@ common problems. To connect a real cloud, see
   SEMAR can make to a cloud.
 - **Power actions on the Fake provider do not last.** The VM returns to its old
   status when the page refreshes.
-- **Removing a provider leaves its resources in the lists and totals.** Nothing
-  cleans them up yet, and the ID cannot be used again.
+- **Removing a provider cannot be undone.** Its resources and their history are
+  deleted from SEMAR. The audit log stays, and the cloud itself is not changed.
 
 ## Documentation
 

@@ -157,7 +157,10 @@ function DeleteProvider({ providerId, name }: { providerId: string; name: string
   }
   return (
     <div className={styles.confirm}>
-      <span>Remove {name} and its credentials? Its inventory stops syncing.</span>
+      <span>
+        Remove {name}? This deletes its credentials, mappings, roles, resources, and history from SEMAR for good. The
+        cloud itself is not changed.
+      </span>
       <button
         type="button"
         className={styles.danger}

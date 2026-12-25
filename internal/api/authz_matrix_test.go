@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sulaimantok/semar/internal/api/gen"
 	"github.com/sulaimantok/semar/internal/auth"
@@ -226,7 +227,7 @@ func TestScopedCallersSeeOnlyTheirProjects(t *testing.T) {
 		{"nobody", nil, 0, false,
 			map[string]int{"pve-lab": 404, "os-jkt": 404}, false},
 	}
-	if _, err := a.st.RecordSyncFailure(t.Context(), "pve-lab", "dial tcp 192.0.2.10:8006: connection refused"); err != nil {
+	if _, err := a.st.RecordSyncFailure(t.Context(), "pve-lab", time.Time{}, "dial tcp 192.0.2.10:8006: connection refused"); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range cases {

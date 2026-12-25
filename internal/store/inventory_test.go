@@ -214,7 +214,7 @@ func TestSyncFailuresDegradeThenUnreachable(t *testing.T) {
 	st := inventoryStore(t)
 	ctx := context.Background()
 	for i, want := range []store.SyncHealth{store.SyncDegraded, store.SyncDegraded, store.SyncUnreachable} {
-		got, err := st.RecordSyncFailure(ctx, "pve-lab", "dial tcp: timeout")
+		got, err := st.RecordSyncFailure(ctx, "pve-lab", time.Time{}, "dial tcp: timeout")
 		if err != nil || got != want {
 			t.Fatalf("failure %d = %s, %v; want %s", i+1, got, err, want)
 		}

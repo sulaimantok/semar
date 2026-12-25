@@ -214,14 +214,19 @@ func TestSettingsProjectMappings(t *testing.T) {
 	a.expect(a.call("POST", "/api/v1/projects/payment/mappings", `{"providerId":"ghost","externalScope":"pool:x"}`), 422, nil)
 	a.expect(a.call("POST", "/api/v1/projects/payment/mappings", `{"providerId":"pve-lab","externalScope":" "}`), 400, nil)
 
-	// A removed provider cannot receive new mappings.
-	a.expect(a.call("DELETE", "/api/v1/providers/pve-lab", ""), 204, nil)
-	a.expect(a.call("POST", "/api/v1/projects/search/mappings", `{"providerId":"pve-lab","externalScope":"pool:search"}`), 422, nil)
-
 	var list gen.ProjectMappingList
 	a.expect(a.call("GET", "/api/v1/projects/payment/mappings", ""), 200, &list)
 	if len(list.Items) != 1 {
 		t.Fatalf("mappings = %+v", list.Items)
+	}
+
+	// Removing a provider removes its mappings, and it cannot receive new ones.
+	a.expect(a.call("DELETE", "/api/v1/providers/pve-lab", ""), 204, nil)
+	a.expect(a.call("POST", "/api/v1/projects/search/mappings", `{"providerId":"pve-lab","externalScope":"pool:search"}`), 422, nil)
+
+	a.expect(a.call("GET", "/api/v1/projects/payment/mappings", ""), 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatalf("mappings after removal = %+v", list.Items)
 	}
 	a.expect(a.call("GET", "/api/v1/projects/nobody/mappings", ""), 404, nil)
 

@@ -30,16 +30,19 @@ type RegisteredDrivers struct {
 }
 
 // Driver implements DriverResolver.
-func (r RegisteredDrivers) Driver(ctx context.Context, providerID string) (contract.CloudDriver, error) {
+func (r RegisteredDrivers) Driver(ctx context.Context, providerID string) (contract.CloudDriver, model.Provider, error) {
 	p, err := r.Providers.GetProvider(ctx, providerID)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, fmt.Errorf("%w: %s", ErrUnknownProvider, providerID)
+		return nil, model.Provider{}, fmt.Errorf("%w: %s", ErrUnknownProvider, providerID)
 	}
 	if err != nil {
-		return nil, err
+		return nil, model.Provider{}, err
 	}
+	var d contract.CloudDriver
 	if r.Resolver == nil {
-		return registry.New(p)
+		d, err = registry.New(p)
+	} else {
+		d, err = r.Resolver.Driver(ctx, p)
 	}
-	return r.Resolver.Driver(ctx, p)
+	return d, p, err
 }
