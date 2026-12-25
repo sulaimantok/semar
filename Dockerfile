@@ -19,7 +19,11 @@ RUN --mount=type=cache,target=/root/go/pkg/mod \
       -o /out/ ./cmd/semar-api ./cmd/semar-worker
 
 FROM gcr.io/distroless/static-debian12:nonroot
+LABEL org.opencontainers.image.source="https://github.com/sulaimantok/semar" \
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/semar-api /out/semar-worker /usr/local/bin/
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES /usr/share/doc/semar/
+COPY third_party_licenses /usr/share/doc/semar/third_party_licenses
 USER nonroot:nonroot
 EXPOSE 8080
 # Default command is the API; run the worker with `--entrypoint semar-worker`

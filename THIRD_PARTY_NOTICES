@@ -1,0 +1,237 @@
+Third-Party Software Notices for SEMAR
+======================================
+
+SEMAR itself is licensed under the Apache License, Version 2.0 (see LICENSE and
+NOTICE). The semar-api, semar-worker and semar-labcheck binaries statically link
+the Go modules below. Verbatim license and notice texts are in
+third_party_licenses/. In the container image, these files are under
+/usr/share/doc/semar/.
+
+Modules licensed under Apache-2.0 without a file of their own use the text in
+LICENSE.
+
+Go modules linked into the binaries
+-----------------------------------
+
+1. github.com/apapsch/go-jsonmerge/v2 v2.0.0
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/apapsch/go-jsonmerge/v2@v2.0.0
+   Text:    third_party_licenses/apapsch-go-jsonmerge-v2-LICENSE.txt
+
+2. github.com/coder/websocket v1.8.15
+   License: ISC
+   Source:  https://pkg.go.dev/github.com/coder/websocket@v1.8.15
+   Text:    third_party_licenses/coder-websocket-LICENSE.txt
+
+3. github.com/facebookgo/clock v0.0.0-20150410010913-600d898af40a
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/facebookgo/clock@v0.0.0-20150410010913-600d898af40a
+   Text:    third_party_licenses/facebookgo-clock-LICENSE.txt
+
+4. github.com/gogo/protobuf v1.3.2
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/github.com/gogo/protobuf@v1.3.2
+   Text:    third_party_licenses/gogo-protobuf-LICENSE.txt
+
+5. golang/mock v1.6.0
+   License: Apache-2.0
+   Source:  https://pkg.go.dev/golang/mock@v1.6.0
+
+6. github.com/google/uuid v1.6.0
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/github.com/google/uuid@v1.6.0
+   Text:    third_party_licenses/google-uuid-LICENSE.txt
+
+7. github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.2
+   License: Apache-2.0
+   Source:  https://pkg.go.dev/github.com/grpc-ecosystem/go-grpc-middleware/v2@v2.3.2
+
+8. github.com/grpc-ecosystem/grpc-gateway/v2 v2.22.0
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/github.com/grpc-ecosystem/grpc-gateway/v2@v2.22.0
+   Text:    third_party_licenses/grpc-ecosystem-grpc-gateway-v2-LICENSE.txt
+
+9. github.com/jackc/pgpassfile v1.0.0
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/jackc/pgpassfile@v1.0.0
+   Text:    third_party_licenses/jackc-pgpassfile-LICENSE.txt
+
+10. github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761
+   Text:    third_party_licenses/jackc-pgservicefile-LICENSE.txt
+
+11. github.com/jackc/pgx/v5 v5.11.0
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/jackc/pgx/v5@v5.11.0
+   Text:    third_party_licenses/jackc-pgx-v5-LICENSE.txt
+
+12. github.com/jackc/puddle/v2 v2.2.3
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/jackc/puddle/v2@v2.2.3
+   Text:    third_party_licenses/jackc-puddle-v2-LICENSE.txt
+
+13. github.com/mfridman/interpolate v0.0.2
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/mfridman/interpolate@v0.0.2
+   Text:    third_party_licenses/mfridman-interpolate-LICENSE.txt
+
+14. github.com/nexus-rpc/nexus-proto-annotations v0.1.0
+   License: MIT (see note 1)
+   Source:  https://pkg.go.dev/github.com/nexus-rpc/nexus-proto-annotations@v0.1.0
+   Text:    third_party_licenses/nexus-rpc-nexus-proto-annotations-LICENSE.txt
+
+15. github.com/nexus-rpc/sdk-go v0.7.0
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/nexus-rpc/sdk-go@v0.7.0
+   Text:    third_party_licenses/nexus-rpc-sdk-go-LICENSE.txt
+
+16. github.com/oapi-codegen/runtime v1.7.0
+   License: Apache-2.0
+   Source:  https://pkg.go.dev/github.com/oapi-codegen/runtime@v1.7.0
+
+17. github.com/pressly/goose/v3 v3.29.0
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/pressly/goose/v3@v3.29.0
+   Text:    third_party_licenses/pressly-goose-v3-LICENSE.txt
+
+18. github.com/robfig/cron v1.2.0
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/robfig/cron@v1.2.0
+   Text:    third_party_licenses/robfig-cron-LICENSE.txt
+
+19. github.com/sethvargo/go-retry v0.5.0
+   License: Apache-2.0
+   Source:  https://pkg.go.dev/github.com/sethvargo/go-retry@v0.5.0
+
+20. github.com/stretchr/objx v0.5.3
+   License: MIT
+   Source:  https://pkg.go.dev/github.com/stretchr/objx@v0.5.3
+   Text:    third_party_licenses/stretchr-objx-LICENSE.txt
+
+21. github.com/stretchr/testify v1.12.1
+   License: MIT, with parts under ISC and BSD-3-Clause
+   Source:  https://pkg.go.dev/github.com/stretchr/testify@v1.12.1
+   Text:    third_party_licenses/stretchr-testify-LICENSE.txt
+   Text:    third_party_licenses/stretchr-testify-spew-LICENSE.txt
+   Text:    third_party_licenses/stretchr-testify-difflib-LICENSE.txt
+
+22. go.temporal.io/api v1.63.5
+   License: MIT, with parts under BSD-3-Clause
+   Source:  https://pkg.go.dev/go.temporal.io/api@v1.63.5
+   Text:    third_party_licenses/go.temporal.io-api-LICENSE.txt
+   Text:    third_party_licenses/google.golang.org-protobuf-LICENSE.txt
+
+23. go.temporal.io/sdk v1.49.0
+   License: MIT
+   Source:  https://pkg.go.dev/go.temporal.io/sdk@v1.49.0
+   Text:    third_party_licenses/go.temporal.io-sdk-LICENSE.txt
+
+24. go.uber.org/multierr v1.11.0
+   License: MIT
+   Source:  https://pkg.go.dev/go.uber.org/multierr@v1.11.0
+   Text:    third_party_licenses/go.uber.org-multierr-LICENSE.txt
+
+25. go.yaml.in/yaml/v3 v3.0.5
+   License: MIT AND Apache-2.0
+   Source:  https://pkg.go.dev/go.yaml.in/yaml/v3@v3.0.5
+   Text:    third_party_licenses/go.yaml.in-yaml-v3-LICENSE.txt
+   Text:    third_party_licenses/go.yaml.in-yaml-v3-NOTICE.txt
+
+26. golang.org/x/crypto v0.58.0
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/golang.org/x/crypto@v0.58.0
+   Text:    third_party_licenses/go-LICENSE.txt
+
+27. golang.org/x/net v0.61.0
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/golang.org/x/net@v0.61.0
+   Text:    third_party_licenses/go-LICENSE.txt
+
+28. golang.org/x/sync v0.24.0
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/golang.org/x/sync@v0.24.0
+   Text:    third_party_licenses/go-LICENSE.txt
+
+29. golang.org/x/sys v0.49.0
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/golang.org/x/sys@v0.49.0
+   Text:    third_party_licenses/go-LICENSE.txt
+
+30. golang.org/x/text v0.43.0
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/golang.org/x/text@v0.43.0
+   Text:    third_party_licenses/go-LICENSE.txt
+
+31. golang.org/x/time v0.14.0
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/golang.org/x/time@v0.14.0
+   Text:    third_party_licenses/go-LICENSE.txt
+
+32. google.golang.org/genproto/googleapis/api v0.0.0-20261005182115-fad411399dd8
+   License: Apache-2.0
+   Source:  https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261005182115-fad411399dd8
+
+33. google.golang.org/genproto/googleapis/rpc v0.0.0-20261005182115-fad411399dd8
+   License: Apache-2.0
+   Source:  https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261005182115-fad411399dd8
+
+34. google.golang.org/grpc v1.84.0
+   License: Apache-2.0
+   Source:  https://pkg.go.dev/google.golang.org/grpc@v1.84.0
+   Text:    third_party_licenses/google.golang.org-grpc-NOTICE.txt
+
+35. google.golang.org/protobuf v1.36.12
+   License: BSD-3-Clause
+   Source:  https://pkg.go.dev/google.golang.org/protobuf@v1.36.12
+   Text:    third_party_licenses/google.golang.org-protobuf-LICENSE.txt
+
+Note 1: the v0.1.0 module of nexus-proto-annotations contains no license file.
+Upstream added the MIT license to the repository on 2026-06-29, after that tag.
+The text here is copied from the main branch.
+
+Go standard library and runtime
+-------------------------------
+
+License: BSD-3-Clause
+Source:  https://go.dev
+Text:    third_party_licenses/go-LICENSE.txt
+
+Base image notice
+-----------------
+
+The container image builds on gcr.io/distroless/static-debian12, which includes
+Debian packages (base-files, ca-certificates, media-types, netbase, tzdata).
+Their copyright notices are under /usr/share/doc/*/copyright inside the image.
+The ca-certificates data is licensed under MPL-2.0. The full text is at
+/usr/share/common-licenses/MPL-2.0 inside the image.
+
+Web UI (not distributed yet)
+----------------------------
+
+The container image does not contain the web UI, and no built bundle is
+published. A bundle built from web/ includes these npm packages, whose license
+texts are in web/node_modules after "npm ci":
+
+- MPL-2.0: @novnc/novnc 1.7.0 (used unmodified)
+  Source: https://github.com/novnc/noVNC/tree/v1.7.0
+- ISC: lucide-react 1.55.0
+- MIT: @remix-run/route-pattern 0.22.1, @tanstack/query-core 5.104.2,
+  @tanstack/react-query 5.104.2, @xterm/addon-fit 0.11.0, @xterm/xterm 6.0.0,
+  clsx 2.1.1, cookie-es 3.1.1, openapi-fetch 0.17.0,
+  openapi-typescript-helpers 0.1.0, react 19.3.0, react-dom 19.3.0,
+  react-router 8.4.0, scheduler 0.28.0, tailwind-merge 3.7.0
+
+Anyone who publishes a built bundle must ship these notices with it.
+
+Documentation assets (repository only, not in the container image)
+------------------------------------------------------------------
+
+The SVG files in docs/diagrams embed a subset of the Excalifont font and were
+exported with Excalidraw.
+
+- Excalifont Regular 1.000
+  Copyright (c) 2024 by Excalidraw. All rights reserved.
+  License: SIL Open Font License, Version 1.1 (OFL-1.1)
+  License text: https://openfontlicense.org/open-font-license-official-text/
+  Source: https://github.com/excalidraw/excalidraw/tree/master/packages/excalidraw/fonts/Excalifont
