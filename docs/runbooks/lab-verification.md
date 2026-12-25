@@ -20,6 +20,8 @@ Never pass tokens, passwords, or secrets as CLI flags (`semar-labcheck` rejects 
 
 The JSON schemas match `PUT /api/v1/providers/{id}/credentials`:
 
+Both OpenStack credentials need more than the `reader` role, even with `all_projects` set to `"false"`. `openstack.nova_placement` lists hypervisors and reads Placement, and a sync fails as a whole without that access. Use a read-only role with policy overrides, or `admin` on a dedicated project. See [OpenStack roles](../providers.md#openstack-roles).
+
 OpenStack application credential (`os-appcred.json`):
 
 ```json
@@ -126,7 +128,7 @@ Before tagging `v0.1.0`, capture and verify the following evidence from the real
 
 1. **S2 OpenStack discovery & auth:**
    - Both `openstack.auth.app_credential` and `openstack.auth.password` pass (or the single supported lab auth mode passes and the unused one shows `SKIP`).
-   - `openstack.nova_placement`, `openstack.nova_glance`, `openstack.neutron`, and `openstack.cinder` all report `PASS`.
+   - `openstack.nova_placement`, `openstack.nova_glance`, `openstack.neutron`, and `openstack.cinder` all report `PASS`. Record which role the credential has; a pass with `admin` does not show that a read-only role is enough.
    - With `--os-all-projects=true`, confirm `projects_seen`, `servers`, and `volumes` match a cloud-admin inventory count for the lab.
 2. **S2 Proxmox VE discovery, failover & TLS pinning:**
    - `proxmox.tls_pin` reports `PASS` with the lab cluster's SHA-256 fingerprint (and a negative test with a mismatched pin fails with `tls_pin_mismatch`).

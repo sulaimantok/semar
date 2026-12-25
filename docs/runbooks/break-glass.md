@@ -1,6 +1,6 @@
 # Runbook: break-glass access
 
-Until OIDC arrives (Phase 2), SEMAR has local accounts only. A local global admin stays available afterwards as the break-glass path for when the identity provider is down.
+SEMAR always has local accounts. [OIDC sign-in](../authentication.md#oidc-sign-in) is optional and off by default. When you use it, keep a local global admin as the break-glass path for when the identity provider is down.
 
 ## Keep a break-glass account
 

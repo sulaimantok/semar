@@ -65,7 +65,7 @@ The name stands for System for Enterprise Multi-cloud & Application Runtime.
 | Area | State | Tested with |
 | --- | --- | --- |
 | Fake provider | Works | Built-in made-up data, no cloud needed |
-| OpenStack inventory and capacity | Works | One real lab cloud, and a mock API |
+| OpenStack inventory and capacity | Works with admin-level rights | One real lab cloud, and a mock API |
 | OpenStack VNC console | Works | One real lab cloud, and a mock API |
 | OpenStack serial console | Not confirmed | Mock API only |
 | Proxmox VE inventory and consoles | Not confirmed | Mock API only |
@@ -147,8 +147,9 @@ common problems. To connect a real cloud, see
 - Docker with Compose, `make`, `git`, and `openssl`.
 - Node.js 24 or newer for the web UI.
 - Free local ports 4173, 5432, 7233, 8080, and 8233.
-- For a real cloud: an endpoint this machine can reach and a read-only
-  credential. Consoles need a credential with more rights.
+- For a real cloud: an endpoint this machine can reach and a credential.
+  OpenStack needs [more than the `reader` role](docs/providers.md#openstack-roles).
+  Proxmox VE needs `PVEAuditor` on `/`, and `VM.Console` for consoles.
 
 ## Known limits
 
@@ -161,12 +162,16 @@ common problems. To connect a real cloud, see
 - **No user management yet.** You get the first `admin` account, plus OIDC users
   if you turn it on. Limiting a person to one project works in the API but can
   only be set in the database.
+- **OpenStack sync needs more than a `reader` role.** It also reads hypervisors
+  and capacity, which OpenStack allows only for administrators by default. If the
+  cloud refuses one list, nothing from it is saved. A custom read-only role has
+  not been tried on a real cloud yet.
 - **You cannot create, resize, or delete VMs.** Power actions are the only change
   SEMAR can make to a cloud.
 - **Power actions on the Fake provider do not last.** The VM returns to its old
   status when the page refreshes.
 - **Removing a provider leaves its resources in the lists and totals.** Nothing
-  cleans them up yet.
+  cleans them up yet, and the ID cannot be used again.
 
 ## Documentation
 

@@ -1,6 +1,6 @@
 # ADR-0005: Two-Tier Provider Credentials
 
-- **Status:** Accepted (amended 2026-12-03 for S2)
+- **Status:** Accepted (amended 2026-12-03 for S2, corrected 2026-12-25)
 - **Date:** 2026-10-12
 
 ## Context
@@ -11,7 +11,7 @@ A `ProviderCredential` entity with a `purpose`:
 
 | Purpose | OpenStack | Proxmox | Count |
 |---|---|---|---|
-| `discovery` | Project-scoped Application Credential or project-scoped password auth (`reader` on one project; for `all_projects: "true"`, a read-only discovery role via policy override such as `semar-discovery`, or project `admin` where policy overrides are not allowed) | Cluster-wide `PVEAuditor` token | 1 per provider |
+| `discovery` | Project-scoped Application Credential or project-scoped password auth (a read-only discovery role via policy override such as `semar-discovery`, or project `admin` where policy overrides are not allowed; see the correction below) | Cluster-wide `PVEAuditor` token | 1 per provider |
 | `mutate` | Application Credential per project | Per-pool token + custom role | 1 per ProjectMapping |
 | `capi` | Dedicated Application Credential for CAPO | Dedicated token for CAPMOX | 1 per Project |
 | `cluster` | Restricted Application Credential for CCM/CSI | Restricted token for CCM/CSI | 1 per workload cluster |
@@ -24,8 +24,11 @@ OpenStack `discovery` now authenticates with a project-scoped token via either:
 - project-scoped password auth (`username`, `password`, and `project_name` or `project_id`, with `user_domain_name` and `project_domain_name` defaulting to `Default` when `project_name` is used).
 
 The `all_projects` secret field (`"true"` or `"false"`, default `"false"`) controls cross-project Nova and Cinder listing (`all_tenants=1`), regardless of auth method:
-- `all_projects: "false"` (default): lists resources in the token's project with the `reader` role.
-- `all_projects: "true"`: requires a read-only discovery role via Nova/Cinder/Placement policy override (such as `semar-discovery`) or project `admin` where policy overrides are not allowed.
+- `all_projects: "false"` (default): lists servers and volumes in the token's project.
+- `all_projects: "true"`: lists servers and volumes in every project, which needs a further Nova and Cinder policy override unless the role is `admin`.
+
+## Correction (2026-12-25)
+This ADR used to say that `reader` is enough for `all_projects: "false"`. It is not. Every sync lists Nova hypervisors and reads Placement, which the default policies refuse to a `reader`, and one refused list fails the whole sync. Both settings need a read-only discovery role via policy override, or project `admin`.
 
 ## Consequences
 - Full discovery without granting broad mutation rights.

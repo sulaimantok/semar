@@ -8,10 +8,10 @@ SEMAR has read inventory and capacity and opened VNC consoles on one real OpenSt
 
 OpenStack and Proxmox VE need a **discovery** credential (purpose `discovery`, scope `provider`) before they sync. The worker decrypts it only while it syncs, and it is never handed to Temporal. A provider without one is skipped, and its sync status says why.
 
-| Provider | Secret fields | Grants needed for read-only inventory |
+| Provider | Secret fields | Role needed for inventory |
 |---|---|---|
-| OpenStack (application credential) | `application_credential_id`, `application_credential_secret`, optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
-| OpenStack (password, project-scoped) | `username`, `password`, `project_name` (or `project_id`), optional `user_domain_name` (default `Default`), optional `project_domain_name` (default `Default` when `project_name` is used), optional `all_projects` (`"true"`/`"false"`, default `"false"`) | `reader` on the project (single project); for `all_projects: "true"`, a read-only discovery role via policy override (e.g. `semar-discovery`) or project `admin` where policy overrides are not allowed |
+| OpenStack (application credential) | `application_credential_id`, `application_credential_secret`, optional `all_projects` (`"true"`/`"false"`, default `"false"`) | [More than `reader`](#openstack-roles), even for one project |
+| OpenStack (password, project-scoped) | `username`, `password`, `project_name` (or `project_id`), optional `user_domain_name` (default `Default`), optional `project_domain_name` (default `Default` when `project_name` is used), optional `all_projects` (`"true"`/`"false"`, default `"false"`) | [More than `reader`](#openstack-roles), even for one project |
 | Proxmox VE | `token_id` (`user@realm!name`), `token_secret` | `PVEAuditor` on `/` |
 
 For OpenStack `discovery` credentials, use either application credential fields or password fields, not both in the same secret:
@@ -19,6 +19,21 @@ For OpenStack `discovery` credentials, use either application credential fields 
 - Password auth requires `project_name` or `project_id`. `user_domain_name` defaults to `Default`, and `project_domain_name` defaults to `Default` when `project_name` is used.
 - `all_projects` accepts `"true"` or `"false"` (default `"false"`). When `"false"`, Nova and Cinder list only the token's project; when `"true"`, SEMAR adds `all_tenants=1` for cross-project discovery.
 - Provider endpoints (`AuthURL`) must use `http` or `https` without embedded credentials (`user:pass@`).
+
+### OpenStack roles
+
+The `reader` role is not enough, even with `all_projects` set to `"false"`. Every sync also lists hypervisors in Nova and reads their capacity from Placement. By default OpenStack allows the first only for `admin`, and the second only for `admin` or `service`. If the cloud refuses any one list, the whole sync fails and no VMs are saved.
+
+Use one of these, always scoped to a project:
+
+- **A custom read-only role**, for example `semar-discovery`, with policy overrides in Nova and Placement for those calls. With `all_projects` set to `"true"`, Nova and Cinder must also let it list every project. Without overrides in Neutron and Glance, it sees only its own project's networks, security groups, and images, plus shared and public ones. This setup has not been tried on a real cloud yet.
+- **The `admin` role** on a dedicated project, if you cannot change policies. In OpenStack this role can usually change the whole cloud, so treat the credential with that in mind. SEMAR uses it to read, and also for consoles and power actions when the VM's scope has no `mutate` credential.
+
+The one real lab sync used an application credential with admin-level rights and saw the VMs of a single project. Password sign-in and `all_projects` set to `"true"` have been tested only against a mock API.
+
+[Test report S2](spikes/s2-discovery-credentials.md) lists each call and its default policy.
+
+### Proxmox VE certificates
 
 Self-signed Proxmox clusters are trusted by pinning the certificate's SHA-256 fingerprint (`tlsFingerprint` on the provider, from `pvenode cert info`); the pin is checked on every connection, including resumed TLS sessions.
 
@@ -40,7 +55,7 @@ After a failed sync a provider is `degraded`. After three failures in a row it i
 
 `GET /api/v1/resources` and the web UI read these saved rows, never the provider. [Visibility](authentication.md#visibility) explains who sees what.
 
-Removing a provider stops its sync but leaves its resources in the lists and totals.
+Removing a provider stops its sync but leaves its resources in the lists and totals. Its ID cannot be used again. You can register the same cloud under a new ID, but its VMs then show up twice.
 
 The overview page adds up capacity from the same rows. This one uses made-up data from Fake providers:
 
@@ -59,7 +74,7 @@ The token is tied to the user, the sign-in session, and the VM. For Proxmox VE, 
 | OpenStack | Nova `remote-consoles` (noVNC proxy) | Nova serial proxy | `mutate` credential for `project:<id>` of the VM, else discovery |
 | Proxmox VE | `vncproxy` + `vncwebsocket` | `termproxy` (needs a serial port on the VM) | `mutate` credential for the VM's `pool:<name>`, else discovery; needs `VM.Console` |
 
-Discovery credentials usually cannot open consoles, so store a `mutate` credential for the scope as well.
+A read-only discovery credential cannot open consoles, so store a `mutate` credential for the scope as well.
 
 Sessions close after `SEMAR_CONSOLE_IDLE_TIMEOUT` without traffic, after `SEMAR_CONSOLE_MAX_DURATION`, or within a minute of signing out or losing the role. Each user may have 5 consoles open at a time. Fake providers show a generated test screen and a terminal that repeats what you type.
 
@@ -85,4 +100,4 @@ The buttons are on the VM page, shown here for a Fake VM:
 
 Edit a provider in place with **Edit** on its page or `PATCH /api/v1/providers/{id}`. Do not register it twice. Its ID and type are fixed, and it cannot be pointed at another provider's cloud. Changing endpoints or region clears the last connection check. Moving it to another site moves its schedule to that site's worker within one `SEMAR_SCHEDULE_RECONCILE_INTERVAL`.
 
-**Check connection**, or `POST /api/v1/providers/{id}/validate`, asks the cloud for its identity and highest API versions and records them. Two providers can never share a cloud identity, which also catches one cloud registered under two URLs. Provider error details go to the server log. Clients only see the kind of error: refused credentials, unreachable, or timeout.
+**Check connection**, or `POST /api/v1/providers/{id}/validate`, asks the cloud for its identity and highest API versions and records them. Two providers can never share a cloud identity, which also catches one cloud registered under two URLs. Provider error details go to the server log. Clients only see the kind of error: refused credentials, unreachable, or timeout. The check does not list any inventory, so it can pass with a role that is too weak to sync.
