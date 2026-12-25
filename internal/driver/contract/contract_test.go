@@ -122,3 +122,16 @@ func TestTransitionPower(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessDeniedIsAlsoUnauthorized(t *testing.T) {
+	cause := errors.New("HTTP 403")
+	err := fmt.Errorf("list: %w", AccessDenied(cause))
+	for _, want := range []error{ErrAccessDenied, ErrUnauthorized, cause} {
+		if !errors.Is(err, want) {
+			t.Errorf("AccessDenied is not %v", want)
+		}
+	}
+	if err.Error() != "list: HTTP 403" || IsRetryable(err) || errors.Is(ErrUnauthorized, ErrAccessDenied) {
+		t.Errorf("AccessDenied = %q, retryable %t", err, IsRetryable(err))
+	}
+}

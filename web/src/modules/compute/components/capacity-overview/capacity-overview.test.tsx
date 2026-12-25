@@ -14,6 +14,7 @@ const vms = {
     { key: "stopped", count: 1 },
   ],
   byArch: [{ key: "arm64", count: 3 }],
+  incomplete: false,
 };
 
 afterEach(() => {
@@ -27,7 +28,7 @@ describe("CapacityOverview", () => {
       "GET /api/v1/capacity": () =>
         json(200, {
           vms,
-          hypervisors: { total: 2, vcpus: 64, vcpusUsed: 16, memoryMiB: 262144, memoryMiBUsed: 65536, byArch: [{ key: "arm64", count: 2 }] },
+          hypervisors: { total: 2, vcpus: 64, vcpusUsed: 16, memoryMiB: 262144, memoryMiBUsed: 65536, byArch: [{ key: "arm64", count: 2 }], incomplete: false },
         }),
     });
     renderRoutes([{ path: "/", element: <CapacityOverview /> }], "/");
@@ -46,9 +47,27 @@ describe("CapacityOverview", () => {
     expect(screen.queryByText("Hypervisors")).toBeNull();
   });
 
+  it("shows refused data as unknown, not as zero", async () => {
+    stubApi({
+      "GET /api/v1/capacity": () =>
+        json(200, {
+          vms: { total: 0, vcpus: 0, memoryMiB: 0, byStatus: [], byArch: [], incomplete: true },
+          hypervisors: { total: 2, byArch: [{ key: "arm64", count: 2 }], incomplete: true },
+        }),
+    });
+    renderRoutes([{ path: "/", element: <CapacityOverview /> }], "/");
+
+    expect(await screen.findByText(/refused access to its VM list/)).toBeTruthy();
+    expect(screen.getByText(/refused access to its hypervisors or their capacity/)).toBeTruthy();
+    // VMs, allocated, and the two meters.
+    expect(screen.getAllByText("Unknown")).toHaveLength(4);
+    expect(screen.queryByText("0")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
   it("explains an empty inventory", async () => {
     stubApi({
-      "GET /api/v1/capacity": () => json(200, { vms: { total: 0, vcpus: 0, memoryMiB: 0, byStatus: [], byArch: [] } }),
+      "GET /api/v1/capacity": () => json(200, { vms: { total: 0, vcpus: 0, memoryMiB: 0, byStatus: [], byArch: [], incomplete: false } }),
     });
     renderRoutes([{ path: "/", element: <CapacityOverview /> }], "/");
 

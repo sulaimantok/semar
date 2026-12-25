@@ -99,6 +99,9 @@ type HypervisorNode struct {
 	VCPUsUsed     int        `json:"vcpusUsed"`
 	MemoryMiB     int64      `json:"memoryMiB"`
 	MemoryMiBUsed int64      `json:"memoryMiBUsed"`
+	// CapacityUnknown is set when the credential may not read the capacity;
+	// the four numbers above then mean nothing.
+	CapacityUnknown bool `json:"capacityUnknown,omitempty"`
 }
 
 // VMStatus is the normalized power/lifecycle state of a VM.

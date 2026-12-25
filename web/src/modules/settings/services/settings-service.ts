@@ -12,6 +12,7 @@ export type IProviderCreate = components["schemas"]["ProviderCreate"];
 export type IProviderUpdate = components["schemas"]["ProviderUpdate"];
 export type IProviderType = components["schemas"]["ProviderType"];
 export type ISyncStatus = components["schemas"]["SyncStatus"];
+export type IDeniedList = components["schemas"]["DeniedList"];
 export type ICredential = components["schemas"]["Credential"];
 export type ICredentialPut = components["schemas"]["CredentialPut"];
 export type ICredentialPurpose = components["schemas"]["CredentialPurpose"];

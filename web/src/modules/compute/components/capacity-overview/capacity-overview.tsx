@@ -23,7 +23,23 @@ function Breakdown({ label, counts }: { label: string; counts: ICountByKey[] }) 
   );
 }
 
-function Meter({ label, used, total, format }: { label: string; used: number; total: number; format: (n: number) => string }) {
+interface IMeterProps {
+  label: string;
+  /** Undefined when the provider does not reveal its capacity. */
+  used?: number;
+  total?: number;
+  format: (n: number) => string;
+}
+
+function Meter({ label, used, total, format }: IMeterProps) {
+  if (used === undefined || total === undefined) {
+    return (
+      <div className={styles.meterLabel}>
+        <span>{label}</span>
+        <span className={styles.hint}>Unknown</span>
+      </div>
+    );
+  }
   const pct = percent(used, total);
   return (
     <div className={styles.meterRow}>
@@ -46,6 +62,9 @@ function Meter({ label, used, total, format }: { label: string; used: number; to
 export function CapacityOverview() {
   const { siteId, projectId, isActive } = useGlobalFilter();
   const { data, isPending, isError } = useCapacity({ siteId, projectId });
+  const hasData = !!data && (data.vms.total > 0 || data.vms.incomplete || !!data.hypervisors?.total || !!data.hypervisors?.incomplete);
+  // A provider refused its VM list and no VM is known: 0 would be a guess.
+  const vmsUnknown = !!data && data.vms.incomplete && data.vms.total === 0;
 
   return (
     <section className={styles.section} aria-labelledby="capacity-title">
@@ -75,32 +94,39 @@ export function CapacityOverview() {
         </div>
       )}
 
-      {data && data.vms.total === 0 && !data.hypervisors?.total && (
+      {data && !hasData && (
         <p className={styles.empty}>
           No inventory yet. Capacity appears after a provider is registered and its first sync completes.
         </p>
       )}
 
-      {data && (data.vms.total > 0 || !!data.hypervisors?.total) && (
+      {data && hasData && (
         <div className={styles.grid}>
           <article className={styles.card} aria-labelledby="capacity-vms">
             <h3 id="capacity-vms" className={styles.cardTitle}>
               Virtual machines
             </h3>
-            <p className={styles.stat}>{data.vms.total}</p>
+            <p className={styles.stat}>{vmsUnknown ? "Unknown" : data.vms.total}</p>
             <Breakdown label="VMs by status" counts={data.vms.byStatus} />
             <Breakdown label="VMs by architecture" counts={data.vms.byArch} />
+            {data.vms.incomplete && <p className={styles.hint}>Incomplete: a provider refused access to its VM list.</p>}
           </article>
 
           <article className={styles.card} aria-labelledby="capacity-allocated">
             <h3 id="capacity-allocated" className={styles.cardTitle}>
               Allocated to VMs
             </h3>
-            <p className={styles.stat}>
-              {data.vms.vcpus}
-              <span className={styles.statUnit}>vCPU</span>
-            </p>
-            <p className={styles.hint}>{formatMemoryMiB(data.vms.memoryMiB)} memory</p>
+            {vmsUnknown ? (
+              <p className={styles.stat}>Unknown</p>
+            ) : (
+              <>
+                <p className={styles.stat}>
+                  {data.vms.vcpus}
+                  <span className={styles.statUnit}>vCPU</span>
+                </p>
+                <p className={styles.hint}>{formatMemoryMiB(data.vms.memoryMiB)} memory</p>
+              </>
+            )}
           </article>
 
           {data.hypervisors && (
@@ -108,7 +134,9 @@ export function CapacityOverview() {
               <h3 id="capacity-physical" className={styles.cardTitle}>
                 Hypervisors
               </h3>
-              <p className={styles.stat}>{data.hypervisors.total}</p>
+              <p className={styles.stat}>
+                {data.hypervisors.incomplete && data.hypervisors.total === 0 ? "Unknown" : data.hypervisors.total}
+              </p>
               <Meter label="vCPU" used={data.hypervisors.vcpusUsed} total={data.hypervisors.vcpus} format={String} />
               <Meter
                 label="Memory"
@@ -117,6 +145,9 @@ export function CapacityOverview() {
                 format={formatMemoryMiB}
               />
               <Breakdown label="Hypervisors by architecture" counts={data.hypervisors.byArch} />
+              {data.hypervisors.incomplete && (
+                <p className={styles.hint}>Incomplete: a provider refused access to its hypervisors or their capacity.</p>
+              )}
             </article>
           )}
         </div>

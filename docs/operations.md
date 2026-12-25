@@ -9,7 +9,7 @@ With `SEMAR_METRICS_ADDR` set, each process serves Prometheus metrics on its own
 | Metric | Process | Labels |
 |---|---|---|
 | `semar_http_requests_total`, `semar_http_request_duration_seconds` | semar-api | `method`, `route` (the route pattern, never raw paths), `status` |
-| `semar_inventory_syncs_total` | semar-worker | `provider`, `outcome` (`success`, `failure`, `skipped`, `stale`) |
+| `semar_inventory_syncs_total` | semar-worker | `provider`, `outcome` (`success`, `partial` when the provider refused some lists, `failure`, `skipped`, `stale`) |
 | `semar_inventory_sync_duration_seconds`, `semar_inventory_last_success_timestamp_seconds`, `semar_inventory_vms` | semar-worker | `provider` |
 | `semar_build_info`, `go_goroutines`, `go_memstats_heap_alloc_bytes`, `process_start_time_seconds` | both | |
 

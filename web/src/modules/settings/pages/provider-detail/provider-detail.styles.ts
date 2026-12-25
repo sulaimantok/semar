@@ -15,6 +15,7 @@ export const providerDetailStyles = {
   dotHealthy: "bg-ok",
   dotDegraded: "bg-warn",
   dotUnreachable: "bg-danger",
+  refused: "min-w-0",
   errorText: "min-w-0 break-all [overflow-wrap:anywhere] font-mono text-xs text-danger",
   confirm: "flex flex-wrap items-center gap-2 text-sm",
   skeletonRows: "flex flex-col gap-2",

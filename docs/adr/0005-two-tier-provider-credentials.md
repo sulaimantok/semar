@@ -28,7 +28,7 @@ The `all_projects` secret field (`"true"` or `"false"`, default `"false"`) contr
 - `all_projects: "true"`: requires a read-only discovery role via Nova/Cinder/Placement policy override (such as `semar-discovery`) or project `admin` where policy overrides are not allowed.
 
 ## Correction (2026-12-25)
-The text above says that `reader` is enough for `all_projects: "false"`. It is not. Every sync lists Nova hypervisors and reads Placement, which the default policies refuse to a `reader`, and one refused list fails the whole sync. Both settings need a read-only discovery role via policy override together with `reader`, or project `admin`. The custom role alone is not enough either, because Nova's default policy asks for `reader` to list servers. The two-tier decision itself does not change.
+The text above says that `reader` is enough for `all_projects: "false"`. That covers VMs, volumes, networks, security groups, and images, but not hypervisors and capacity: the default Nova and Placement policies refuse those to a `reader`. A sync then saves the other lists and marks the provider `degraded`. For complete inventory, both settings need a read-only discovery role via policy override together with `reader`, or project `admin`. The custom role alone is not enough either, because Nova's default policy asks for `reader` to list servers. The two-tier decision itself does not change.
 
 ## Consequences
 - Full discovery without granting broad mutation rights.

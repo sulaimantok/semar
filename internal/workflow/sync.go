@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.temporal.io/sdk/activity"
@@ -47,6 +48,8 @@ type InventorySummary struct {
 	// Skipped is set when the provider was removed; its schedule is deleted
 	// at the next reconciliation.
 	Skipped bool
+	// Denied names the lists the provider refused; the rest was synced.
+	Denied []store.DeniedList
 }
 
 // DriverResolver returns the driver for a provider and the provider it was
@@ -111,7 +114,7 @@ type SyncMetrics struct {
 func NewSyncMetrics(reg *metrics.Registry) *SyncMetrics {
 	return &SyncMetrics{
 		syncs: reg.Counter("semar_inventory_syncs_total",
-			"Inventory syncs by provider and outcome (success, failure, skipped, stale).", "provider", "outcome"),
+			"Inventory syncs by provider and outcome (success, partial, failure, skipped, stale).", "provider", "outcome"),
 		duration: reg.Histogram("semar_inventory_sync_duration_seconds",
 			"Duration of inventory syncs, listing and persisting.", metrics.SyncBuckets, "provider"),
 		lastSuccess: reg.Gauge("semar_inventory_last_success_timestamp_seconds",
@@ -121,17 +124,19 @@ func NewSyncMetrics(reg *metrics.Registry) *SyncMetrics {
 	}
 }
 
-func (m *SyncMetrics) record(provider, outcome string, took time.Duration, vms int) {
+func (m *SyncMetrics) record(provider, outcome string, took time.Duration, s InventorySummary) {
 	if m == nil {
 		return
 	}
 	m.syncs.Inc(provider, outcome)
-	if outcome == "success" || outcome == "stale" {
+	if outcome == "success" || outcome == "partial" || outcome == "stale" {
 		m.duration.Observe(took.Seconds(), provider)
 	}
-	if outcome == "success" {
+	if outcome == "success" || outcome == "partial" {
 		m.lastSuccess.Set(float64(time.Now().Unix()), provider)
-		m.resources.Set(float64(vms), provider)
+		if !slices.Contains(s.Denied, store.DeniedList(store.KindVM)) {
+			m.resources.Set(float64(s.VMs), provider)
+		}
 	}
 }
 
@@ -149,8 +154,10 @@ func (a *Activities) CollectInventory(ctx context.Context, in SyncInput) (s Inve
 			outcome = "skipped"
 		case s.Stale:
 			outcome = "stale"
+		case len(s.Denied) > 0:
+			outcome = "partial"
 		}
-		a.Metrics.record(in.ProviderID, outcome, time.Since(start), s.VMs)
+		a.Metrics.record(in.ProviderID, outcome, time.Since(start), s)
 	}()
 	// Provider calls carry the run ID as correlation ID, so a sync can be
 	// traced from Temporal to the provider's logs (X-OpenStack-Request-ID).
@@ -206,6 +213,11 @@ func (a *Activities) CollectInventory(ctx context.Context, in SyncInput) (s Inve
 		Networks:    len(inv.networks),
 		Volumes:     len(inv.volumes),
 		ObservedAt:  observedAt,
+		Denied:      inv.denied,
+	}
+	for _, refusal := range inv.refusals {
+		activity.GetLogger(ctx).Warn("provider refused a list; its resources keep their last known state",
+			"provider", in.ProviderID, "error", refusal)
 	}
 	if a.Inventory == nil {
 		return s, nil
@@ -286,6 +298,6 @@ func SyncProviderWorkflow(ctx workflow.Context, in SyncInput) (InventorySummary,
 	workflow.GetLogger(ctx).Info("inventory synced",
 		"provider", s.ProviderID, "hypervisors", s.Hypervisors, "vms", s.VMs,
 		"images", s.Images, "networks", s.Networks, "volumes", s.Volumes,
-		"created", s.Created, "updated", s.Updated, "orphaned", s.Orphaned, "stale", s.Stale)
+		"created", s.Created, "updated", s.Updated, "orphaned", s.Orphaned, "stale", s.Stale, "denied", s.Denied)
 	return s, nil
 }

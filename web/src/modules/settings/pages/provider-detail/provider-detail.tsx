@@ -8,6 +8,7 @@ import { formatAge } from "@/shared/utils/format";
 import { ApiErrorAlert } from "../../components/api-error-alert";
 import { useDeleteProvider } from "../../hooks/use-settings-mutations";
 import { useProvider, useSites, useSyncStatus } from "../../hooks/use-settings-queries";
+import type { IDeniedList } from "../../services/settings-service";
 
 import { ConnectionCard } from "./components/connection-card";
 import { CredentialsSection } from "./components/credentials-section";
@@ -18,6 +19,16 @@ const healthDot: Record<string, string> = {
   healthy: styles.dotHealthy,
   degraded: styles.dotDegraded,
   unreachable: styles.dotUnreachable,
+};
+
+const deniedListLabel: Record<IDeniedList, string> = {
+  hypervisor: "hypervisors",
+  hypervisor_capacity: "hypervisor capacity",
+  vm: "VMs",
+  image: "images",
+  network: "networks",
+  volume: "volumes",
+  security_group: "security groups",
 };
 
 export function ProviderDetailPage() {
@@ -130,6 +141,14 @@ function SyncStatusCard({ providerId, site }: { providerId: string; site: string
           <dd className={styles.factValue}>{formatAge(status.data.lastAttemptAt)}</dd>
           <dt className={styles.factLabel}>Failures</dt>
           <dd className={styles.factValue}>{status.data.consecutiveFailures}</dd>
+          {status.data.deniedLists.length > 0 && (
+            <>
+              <dt className={styles.factLabel}>Access refused</dt>
+              <dd className={styles.refused}>
+                {status.data.deniedLists.map((l) => deniedListLabel[l]).join(", ")}. SEMAR keeps their last known state.
+              </dd>
+            </>
+          )}
           {status.data.lastError && (
             <>
               <dt className={styles.factLabel}>Last error</dt>

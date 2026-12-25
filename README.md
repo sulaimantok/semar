@@ -66,6 +66,7 @@ The name stands for System for Enterprise Multi-cloud & Application Runtime.
 | --- | --- | --- |
 | Fake provider | Works | Built-in made-up data, no cloud needed |
 | OpenStack inventory and capacity | Works with admin-level rights | One real lab cloud, and a mock API |
+| OpenStack inventory with the `reader` role, without hypervisors | Not confirmed | Mock API only |
 | OpenStack VNC console | Works | One real lab cloud, and a mock API |
 | OpenStack serial console | Not confirmed | Mock API only |
 | Proxmox VE inventory and consoles | Not confirmed | Mock API only |
@@ -148,7 +149,8 @@ common problems. To connect a real cloud, see
 - Node.js 24 or newer for the web UI.
 - Free local ports 4173, 5432, 7233, 8080, and 8233.
 - For a real cloud: an endpoint this machine can reach and a credential.
-  OpenStack needs [more than the `reader` role](docs/providers.md#openstack-roles).
+  On OpenStack the `reader` role covers VMs, and hypervisor capacity
+  [needs more](docs/providers.md#openstack-roles).
   Proxmox VE needs `PVEAuditor` on `/`, and `VM.Console` for consoles.
 
 ## Known limits
@@ -162,10 +164,10 @@ common problems. To connect a real cloud, see
 - **No user management yet.** You get the first `admin` account, plus OIDC users
   if you turn it on. Limiting a person to one project works in the API but can
   only be set in the database.
-- **OpenStack sync needs more than a `reader` role.** It also reads hypervisors
-  and capacity, which OpenStack allows only for administrators by default. If the
-  cloud refuses one list, nothing from it is saved. A custom read-only role has
-  not been tried on a real cloud yet.
+- **An OpenStack `reader` role gives no hypervisor capacity.** OpenStack allows
+  that only for administrators by default. SEMAR syncs what the role may read,
+  marks the provider degraded, and names the refused lists. Neither `reader` nor
+  a custom read-only role has been tried on a real cloud yet.
 - **You cannot create, resize, or delete VMs.** Power actions are the only change
   SEMAR can make to a cloud.
 - **Power actions on the Fake provider do not last.** The VM returns to its old

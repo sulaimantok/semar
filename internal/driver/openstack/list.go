@@ -160,6 +160,7 @@ func (d *Driver) placementFor(ctx context.Context, rp string) (placementCapacity
 // ListHypervisors implements contract.CloudDriver. Capacity comes from
 // Placement (allocatable = (total - reserved) × allocation ratio; used =
 // allocations), falling back to Nova's own fields when Placement is absent.
+// Nodes whose Placement data is refused are returned with CapacityUnknown.
 func (d *Driver) ListHypervisors(ctx context.Context) ([]contract.HypervisorNode, error) {
 	hs, err := d.listNovaHypervisors(ctx)
 	if err != nil {
@@ -196,6 +197,11 @@ func (d *Driver) ListHypervisors(ctx context.Context) ([]contract.HypervisorNode
 			c, err := d.placementFor(ctx, rp)
 			if errors.Is(err, contract.ErrNotFound) {
 				return // not a Placement provider (e.g. ironic); keep Nova's numbers
+			}
+			if errors.Is(err, contract.ErrAccessDenied) {
+				out[i].VCPUs, out[i].VCPUsUsed, out[i].MemoryMiB, out[i].MemoryMiBUsed = 0, 0, 0, 0
+				out[i].CapacityUnknown = true
+				return
 			}
 			if err != nil {
 				errs[i] = fmt.Errorf("placement %s: %w", rp, err)
@@ -325,7 +331,7 @@ func (d *Driver) listServers(ctx context.Context, since time.Time) ([]contract.V
 
 	// Arch: image properties first, then the host's arch (technical notes §1).
 	hosts, err := d.listNovaHypervisors(ctx)
-	if err != nil && !errors.Is(err, contract.ErrUnauthorized) {
+	if err != nil && !errors.Is(err, contract.ErrAccessDenied) {
 		return nil, err
 	}
 	hostID := make(map[string]string, len(hosts))

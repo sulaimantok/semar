@@ -45,6 +45,7 @@ function render(me: unknown, extra: Parameters<typeof stubApi>[0] = {}) {
         lastAttemptAt: new Date().toISOString(),
         consecutiveFailures: 1,
         lastError: "",
+        deniedLists: ["hypervisor_capacity", "network"],
       }),
     "GET /api/v1/providers/pve-lab/credentials": () => json(200, { items: [credential] }),
     ...extra,
@@ -64,6 +65,7 @@ describe("ProviderDetailPage", () => {
     const calls = render(operator);
     expect(await screen.findByText("proxmox:abc")).toBeTruthy();
     expect(await screen.findByText("degraded")).toBeTruthy();
+    expect(screen.getByText(/^hypervisor capacity, networks\. /)).toBeTruthy();
     expect(screen.getByText(/Only global admins can view or manage credentials/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove provider" })).toBeNull();
     expect(calls.some((r) => new URL(r.url).pathname.endsWith("/credentials"))).toBe(false);

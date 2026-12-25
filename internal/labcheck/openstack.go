@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -243,6 +244,20 @@ func checkOpenStackNovaPlacement(ctx context.Context, drv *openstack.Driver, inf
 			Summary:  "Failed to read Nova hypervisors or Placement capacity",
 			Details:  map[string]any{"compute_version": computeVer, "placement_version": placementVer},
 			Error:    classifyError(err),
+		}
+	}
+
+	if slices.ContainsFunc(nodes, func(n contract.HypervisorNode) bool { return n.CapacityUnknown }) {
+		return CheckResult{
+			ID:       id,
+			Provider: "openstack",
+			Spike:    "S2",
+			Name:     name,
+			Status:   StatusFail,
+			Duration: elapsed(start),
+			Summary:  "Listed Nova hypervisors, but Placement refused access to their capacity",
+			Details:  map[string]any{"compute_version": computeVer, "placement_version": placementVer, "hypervisors": len(nodes)},
+			Error:    "unauthorized: Placement refused the hypervisor capacity",
 		}
 	}
 

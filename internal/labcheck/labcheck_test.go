@@ -21,6 +21,7 @@ import (
 type fakeOpenStack struct {
 	srv            *httptest.Server
 	noPlacement    bool
+	denyPlacement  bool
 	failNeutron    int
 	failCinder     int
 	failAuth       bool
@@ -108,6 +109,8 @@ func (f *fakeOpenStack) serve(w http.ResponseWriter, r *http.Request) {
 				{"id": "11111111-1111-1111-1111-111111111111", "hypervisor_hostname": "cmp-arm", "state": "up", "cpu_info": map[string]any{"arch": "aarch64"}},
 			},
 		})
+	case f.denyPlacement && strings.HasPrefix(p, "/placement/resource_providers/"):
+		writeFakeJSON(w, http.StatusForbidden, map[string]any{"message": "forbidden"})
 	case strings.HasPrefix(p, "/placement/resource_providers/") && strings.HasSuffix(p, "/inventories"):
 		writeFakeJSON(w, http.StatusOK, map[string]any{
 			"inventories": map[string]any{
@@ -345,6 +348,11 @@ func TestRunHealthy(t *testing.T) {
 		"app-id-secret-123", "app-secret-value-456", "pw-secret-value-789",
 		"keystone-tok-secret-999", "semar@pve!discovery", "pve-secret-token-xyz",
 	)
+
+	osCloud.denyPlacement = true
+	if c := findCheck(t, Run(context.Background(), cfg), "openstack.nova_placement"); c.Status != StatusFail || !strings.Contains(c.Error, "unauthorized") {
+		t.Fatalf("refused Placement = %+v, want a failed check", c)
+	}
 }
 
 func TestRunAuthFailure(t *testing.T) {

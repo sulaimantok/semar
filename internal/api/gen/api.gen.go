@@ -60,6 +60,39 @@ func (e CredentialPurpose) Valid() bool {
 	}
 }
 
+// Defines values for DeniedList.
+const (
+	DeniedListHypervisor         DeniedList = "hypervisor"
+	DeniedListHypervisorCapacity DeniedList = "hypervisor_capacity"
+	DeniedListImage              DeniedList = "image"
+	DeniedListNetwork            DeniedList = "network"
+	DeniedListSecurityGroup      DeniedList = "security_group"
+	DeniedListVm                 DeniedList = "vm"
+	DeniedListVolume             DeniedList = "volume"
+)
+
+// Valid indicates whether the value is a known member of the DeniedList enum.
+func (e DeniedList) Valid() bool {
+	switch e {
+	case DeniedListHypervisor:
+		return true
+	case DeniedListHypervisorCapacity:
+		return true
+	case DeniedListImage:
+		return true
+	case DeniedListNetwork:
+		return true
+	case DeniedListSecurityGroup:
+		return true
+	case DeniedListVm:
+		return true
+	case DeniedListVolume:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PowerAction.
 const (
 	Reboot PowerAction = "reboot"
@@ -149,28 +182,28 @@ func (e ResourceChangeChange) Valid() bool {
 
 // Defines values for ResourceKind.
 const (
-	Hypervisor    ResourceKind = "hypervisor"
-	Image         ResourceKind = "image"
-	Network       ResourceKind = "network"
-	SecurityGroup ResourceKind = "security_group"
-	Vm            ResourceKind = "vm"
-	Volume        ResourceKind = "volume"
+	ResourceKindHypervisor    ResourceKind = "hypervisor"
+	ResourceKindImage         ResourceKind = "image"
+	ResourceKindNetwork       ResourceKind = "network"
+	ResourceKindSecurityGroup ResourceKind = "security_group"
+	ResourceKindVm            ResourceKind = "vm"
+	ResourceKindVolume        ResourceKind = "volume"
 )
 
 // Valid indicates whether the value is a known member of the ResourceKind enum.
 func (e ResourceKind) Valid() bool {
 	switch e {
-	case Hypervisor:
+	case ResourceKindHypervisor:
 		return true
-	case Image:
+	case ResourceKindImage:
 		return true
-	case Network:
+	case ResourceKindNetwork:
 		return true
-	case SecurityGroup:
+	case ResourceKindSecurityGroup:
 		return true
-	case Vm:
+	case ResourceKindVm:
 		return true
-	case Volume:
+	case ResourceKindVolume:
 		return true
 	default:
 		return false
@@ -248,6 +281,8 @@ type AuthProviders struct {
 
 // Capacity defines model for Capacity.
 type Capacity struct {
+	// Hypervisors The vCPU and memory fields are left out when no counted hypervisor has
+	// known capacity.
 	Hypervisors *HypervisorCapacity `json:"hypervisors,omitempty"`
 	Vms         VMCapacity          `json:"vms"`
 }
@@ -317,17 +352,26 @@ type CredentialPut struct {
 	Secret *map[string]string `json:"secret,omitempty"`
 }
 
+// DeniedList An inventory list the provider refused for lack of access rights.
+// `hypervisor_capacity` means the hypervisors were listed without it.
+type DeniedList string
+
 // EntityId Examples: os-jkt
 type EntityId = string
 
-// HypervisorCapacity defines model for HypervisorCapacity.
+// HypervisorCapacity The vCPU and memory fields are left out when no counted hypervisor has
+// known capacity.
 type HypervisorCapacity struct {
-	ByArch        []CountByKey `json:"byArch"`
-	MemoryMiB     int64        `json:"memoryMiB"`
-	MemoryMiBUsed int64        `json:"memoryMiBUsed"`
-	Total         int64        `json:"total"`
-	Vcpus         int64        `json:"vcpus"`
-	VcpusUsed     int64        `json:"vcpusUsed"`
+	ByArch []CountByKey `json:"byArch"`
+
+	// Incomplete A provider refused its hypervisors or their capacity. The totals
+	// count only what is known.
+	Incomplete    bool   `json:"incomplete"`
+	MemoryMiB     *int64 `json:"memoryMiB,omitempty"`
+	MemoryMiBUsed *int64 `json:"memoryMiBUsed,omitempty"`
+	Total         int64  `json:"total"`
+	Vcpus         *int64 `json:"vcpus,omitempty"`
+	VcpusUsed     *int64 `json:"vcpusUsed,omitempty"`
 }
 
 // LoginRequest defines model for LoginRequest.
@@ -603,11 +647,16 @@ type Status struct {
 
 // SyncStatus defines model for SyncStatus.
 type SyncStatus struct {
-	ConsecutiveFailures int        `json:"consecutiveFailures"`
-	LastAttemptAt       time.Time  `json:"lastAttemptAt"`
-	LastError           string     `json:"lastError"`
-	LastObservedAt      *time.Time `json:"lastObservedAt,omitempty"`
-	LastSuccessAt       *time.Time `json:"lastSuccessAt,omitempty"`
+	ConsecutiveFailures int `json:"consecutiveFailures"`
+
+	// DeniedLists Lists refused, fully or in part, in the last successful sync. The
+	// provider is then degraded, and resources of these kinds that were
+	// not returned keep their last known state.
+	DeniedLists    []DeniedList `json:"deniedLists"`
+	LastAttemptAt  time.Time    `json:"lastAttemptAt"`
+	LastError      string       `json:"lastError"`
+	LastObservedAt *time.Time   `json:"lastObservedAt,omitempty"`
+	LastSuccessAt  *time.Time   `json:"lastSuccessAt,omitempty"`
 
 	// ProviderId Examples: os-jkt
 	ProviderId EntityId         `json:"providerId"`
@@ -621,6 +670,10 @@ type SyncStatusStatus string
 type VMCapacity struct {
 	ByArch   []CountByKey `json:"byArch"`
 	ByStatus []CountByKey `json:"byStatus"`
+
+	// Incomplete A provider refused to list its VMs. The totals count only what is
+	// known, so 0 does not mean that there are none.
+	Incomplete bool `json:"incomplete"`
 
 	// MemoryMiB Memory allocated to the counted VMs.
 	MemoryMiB int64 `json:"memoryMiB"`

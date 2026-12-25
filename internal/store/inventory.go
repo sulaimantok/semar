@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,10 +45,22 @@ type ObservedResource struct {
 	Arch          string
 	Status        string
 	Spec          map[string]any
+	// UnknownArch and UnknownSpec name attributes the provider did not reveal
+	// this time; their last stored value is kept, if any.
+	UnknownArch bool
+	UnknownSpec []string
 }
 
-// Snapshot is a complete inventory of one provider at ObservedAt. It must be
-// complete: resources missing from it count as missed by this sync.
+// DeniedList names an inventory list a provider refused for lack of access
+// rights: a ResourceKind or DeniedHypervisorCapacity.
+type DeniedList string
+
+// DeniedHypervisorCapacity means the hypervisors were listed without their
+// capacity.
+const DeniedHypervisorCapacity DeniedList = "hypervisor_capacity"
+
+// Snapshot is the inventory of one provider at ObservedAt. Resources missing
+// from it count as missed by this sync, unless their kind is in Denied.
 type Snapshot struct {
 	ProviderID string
 	// ProviderCreatedAt is the CreatedAt of the provider that was read, which
@@ -54,6 +68,8 @@ type Snapshot struct {
 	ProviderCreatedAt time.Time
 	ObservedAt        time.Time
 	Resources         []ObservedResource
+	// Denied is not empty when some lists could not be read or only in part.
+	Denied []DeniedList
 }
 
 // SyncResult summarises what ApplySnapshot changed.
@@ -83,6 +99,32 @@ type existingResource struct {
 	orphaned bool
 	missed   int
 	leased   bool
+	// arch and spec are only loaded for snapshots with refused lists.
+	arch string
+	spec []byte
+}
+
+// fillUnknown returns r's architecture and spec with the unknown attributes
+// taken from old.
+func (old existingResource) fillUnknown(r ObservedResource) (string, map[string]any, error) {
+	arch, spec := r.Arch, r.Spec
+	if r.UnknownArch && old.arch != "" {
+		arch = old.arch
+	}
+	if len(r.UnknownSpec) == 0 || len(old.spec) == 0 {
+		return arch, spec, nil
+	}
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal(old.spec, &stored); err != nil {
+		return "", nil, fmt.Errorf("stored spec of %s %s: %w", r.Kind, r.ExternalID, err)
+	}
+	spec = maps.Clone(spec)
+	for _, k := range r.UnknownSpec {
+		if v, ok := stored[k]; ok {
+			spec[k] = v
+		}
+	}
+	return arch, spec, nil
 }
 
 // ApplySnapshot writes a provider's snapshot to the inventory cache in one
@@ -91,6 +133,8 @@ type existingResource struct {
 //     ErrNotFound, even when its ID was registered again;
 //   - snapshots not newer than the last applied one are rejected;
 //   - resources leased by a workflow are left untouched;
+//   - a kind in snap.Denied has no missed resources, and the provider becomes
+//     degraded instead of healthy;
 //   - project ownership is re-derived from project_mappings (exact scope,
 //     then tag and name rules, see ownership);
 //   - a resource is orphaned only after orphanAfter consecutive misses and is
@@ -151,7 +195,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap Snapshot, orphanAfter in
 		return res, err
 	}
 	owners := newOwnership(scopes)
-	existing, err := lockExisting(ctx, tx, snap.ProviderID)
+	existing, err := lockExisting(ctx, tx, snap.ProviderID, len(snap.Denied) > 0)
 	if err != nil {
 		return res, err
 	}
@@ -168,11 +212,13 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap Snapshot, orphanAfter in
 		if p, ok := owners.projectOf(r); ok {
 			project = &p
 		}
-		arch := r.Arch
+		arch, spec, err := old.fillUnknown(r)
+		if err != nil {
+			return res, err
+		}
 		if arch == "" {
 			arch = "unknown"
 		}
-		spec := r.Spec
 		if spec == nil {
 			spec = map[string]any{}
 		}
@@ -214,7 +260,7 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap Snapshot, orphanAfter in
 	}
 
 	for k, old := range existing {
-		if seen[k] || old.orphaned || old.leased {
+		if seen[k] || old.orphaned || old.leased || slices.Contains(snap.Denied, DeniedList(k.kind)) {
 			continue
 		}
 		missed := old.missed + 1
@@ -234,12 +280,18 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap Snapshot, orphanAfter in
 			snap.ProviderID, string(k.kind), k.id, observedAt)
 	}
 
+	health := SyncHealthy
+	if len(snap.Denied) > 0 {
+		health = SyncDegraded
+	}
 	batch.Queue(`
-		INSERT INTO provider_sync_status (provider_id, status, last_attempt_at, last_success_at, last_observed_at, consecutive_failures, last_error)
-		VALUES ($1, 'healthy', now(), now(), $2, 0, '')
-		ON CONFLICT (provider_id) DO UPDATE SET status = 'healthy', last_attempt_at = now(), last_success_at = now(),
-		  last_observed_at = EXCLUDED.last_observed_at, consecutive_failures = 0, last_error = ''`,
-		snap.ProviderID, observedAt)
+		INSERT INTO provider_sync_status (provider_id, status, last_attempt_at, last_success_at, last_observed_at,
+		                                  consecutive_failures, last_error, denied_lists)
+		VALUES ($1, $3, now(), now(), $2, 0, '', coalesce($4::text[], '{}'))
+		ON CONFLICT (provider_id) DO UPDATE SET status = EXCLUDED.status, last_attempt_at = now(), last_success_at = now(),
+		  last_observed_at = EXCLUDED.last_observed_at, consecutive_failures = 0, last_error = '',
+		  denied_lists = EXCLUDED.denied_lists`,
+		snap.ProviderID, observedAt, string(health), snap.Denied)
 
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return SyncResult{}, mapErr(err)
@@ -264,10 +316,11 @@ func scopeProjects(ctx context.Context, tx pgx.Tx, providerID string) (map[strin
 	return m, mapErr(rows.Err())
 }
 
-func lockExisting(ctx context.Context, tx pgx.Tx, providerID string) (map[resourceKey]existingResource, error) {
+func lockExisting(ctx context.Context, tx pgx.Tx, providerID string, attributes bool) (map[resourceKey]existingResource, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT kind, external_id, spec_hash, orphaned_at IS NOT NULL, missed_syncs, pending_operation_id IS NOT NULL
-		FROM resources WHERE provider_id = $1 FOR UPDATE`, providerID)
+		SELECT kind, external_id, spec_hash, orphaned_at IS NOT NULL, missed_syncs, pending_operation_id IS NOT NULL,
+		       CASE WHEN $2 THEN arch ELSE '' END, CASE WHEN $2 THEN spec END
+		FROM resources WHERE provider_id = $1 FOR UPDATE`, providerID, attributes)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -276,7 +329,7 @@ func lockExisting(ctx context.Context, tx pgx.Tx, providerID string) (map[resour
 	for rows.Next() {
 		var kind, id string
 		var e existingResource
-		if err := rows.Scan(&kind, &id, &e.hash, &e.orphaned, &e.missed, &e.leased); err != nil {
+		if err := rows.Scan(&kind, &id, &e.hash, &e.orphaned, &e.missed, &e.leased, &e.arch, &e.spec); err != nil {
 			return nil, mapErr(err)
 		}
 		m[resourceKey{ResourceKind(kind), id}] = e
@@ -352,6 +405,8 @@ type SyncStatus struct {
 	LastObservedAt      *time.Time
 	ConsecutiveFailures int
 	LastError           string
+	// DeniedLists is what the provider refused in the last applied sync.
+	DeniedLists []DeniedList
 }
 
 // GetSyncStatus returns a provider's sync status, or ErrNotFound before the
@@ -360,9 +415,9 @@ func (s *Store) GetSyncStatus(ctx context.Context, providerID string) (SyncStatu
 	st := SyncStatus{ProviderID: providerID}
 	var status string
 	err := s.pool.QueryRow(ctx, `
-		SELECT status, last_attempt_at, last_success_at, last_observed_at, consecutive_failures, last_error
+		SELECT status, last_attempt_at, last_success_at, last_observed_at, consecutive_failures, last_error, denied_lists
 		FROM provider_sync_status WHERE provider_id = $1`, providerID).
-		Scan(&status, &st.LastAttemptAt, &st.LastSuccessAt, &st.LastObservedAt, &st.ConsecutiveFailures, &st.LastError)
+		Scan(&status, &st.LastAttemptAt, &st.LastSuccessAt, &st.LastObservedAt, &st.ConsecutiveFailures, &st.LastError, &st.DeniedLists)
 	st.Status = SyncHealth(status)
 	return st, mapErr(err)
 }
