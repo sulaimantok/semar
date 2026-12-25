@@ -60,6 +60,7 @@ Operational tools are used dozens to hundreds of times per day. Restraint is man
 ## 5. Accessibility & Copy Rules
 
 - Use native semantic elements (`<button type="button">`, `<a href>`, `<label for>`, `role="dialog"` with `aria-modal="true"` and Escape/Tab focus management).
+- Deleting something SEMAR cannot bring back (`RemoveProviderForm`) opens an inline danger box, not a modal. It names the target, asks for its exact name in a labelled input that receives focus, and names the target again on the submit button, which stays disabled until the name matches. Cancel and Escape always work, clear the input, and return focus to the button that opened the box. Long names wrap.
 - Enabled controls show `cursor: pointer`; disabled controls show `cursor: not-allowed`; every focused element keeps a high-contrast `:focus-visible` outline.
 - Keep UI copy direct and factual without em dashes (U+2014) in prose, status messages, or documentation.
 

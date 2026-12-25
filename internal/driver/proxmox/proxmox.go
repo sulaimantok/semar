@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -120,6 +121,8 @@ func (d *Driver) get(ctx context.Context, path string, out any) error {
 }
 
 // do sends a request with failover and returns the endpoint that answered.
+// Proxmox answers 401 for a bad token and 403 for a missing privilege; only
+// the latter is contract.ErrAccessDenied.
 func (d *Driver) do(ctx context.Context, method, path string, form url.Values, out any) (string, error) {
 	n := len(d.cfg.Endpoints)
 	start := int(d.preferred.Load())
@@ -140,6 +143,9 @@ func (d *Driver) do(ctx context.Context, method, path string, form url.Values, o
 			return d.cfg.Endpoints[idx], nil
 		}
 		var se *httpx.StatusError
+		if errors.As(err, &se) && se.Status == http.StatusForbidden {
+			return "", contract.AccessDenied(err)
+		}
 		if ctx.Err() != nil || !errors.Is(err, contract.ErrUnavailable) || (errors.As(err, &se) && se.Status >= 400 && se.Status < 500) {
 			return "", err
 		}
@@ -218,15 +224,18 @@ type inventory struct {
 	vms   []resource
 	tmpls []resource
 	arch  map[string]contract.Arch
+	// refused holds the nodes whose status the token may not read.
+	refused map[string]bool
 }
 
 // inventory reads the cluster's resources and each online node's arch.
+// Without Sys.Audit, PVE lists nodes without capacity and refuses their status.
 func (d *Driver) inventory(ctx context.Context) (inventory, error) {
 	var rs []resource
 	if err := d.get(ctx, "/cluster/resources", &rs); err != nil {
 		return inventory{}, err
 	}
-	inv := inventory{arch: map[string]contract.Arch{}}
+	inv := inventory{arch: map[string]contract.Arch{}, refused: map[string]bool{}}
 	for _, r := range rs {
 		switch {
 		case r.Type == "node":
@@ -251,9 +260,16 @@ func (d *Driver) inventory(ctx context.Context) (inventory, error) {
 			if ctx.Err() != nil {
 				return inventory{}, ctx.Err()
 			}
+			inv.refused[n.Node] = errors.Is(err, contract.ErrAccessDenied)
 			continue // arch stays unknown; inventory is still complete
 		}
 		inv.arch[n.Node] = contract.NormalizeArch(st.CurrentKernel.Machine)
+	}
+	// Nodes that are not online are not asked; assume the same rights there.
+	if slices.Contains(slices.Collect(maps.Values(inv.refused)), true) {
+		for _, n := range inv.nodes {
+			inv.refused[n.Node] = inv.refused[n.Node] || n.Status != "online"
+		}
 	}
 	return inv, nil
 }
@@ -289,6 +305,8 @@ func (d *Driver) ListHypervisors(ctx context.Context) ([]contract.HypervisorNode
 			ExternalID: n.Node, Name: n.Node, Arch: inv.arch[n.Node], Status: status,
 			VCPUs: int(n.MaxCPU), VCPUsUsed: used[n.Node].cpu,
 			MemoryMiB: n.MaxMem / mib, MemoryMiBUsed: used[n.Node].mem,
+			ArchRefused:     inv.refused[n.Node],
+			CapacityUnknown: inv.refused[n.Node] && (n.MaxCPU == 0 || n.MaxMem == 0),
 		}
 	}
 	return out, nil
@@ -339,7 +357,7 @@ func (d *Driver) ListVMs(ctx context.Context) ([]contract.VirtualMachine, error)
 	out := make([]contract.VirtualMachine, len(inv.vms))
 	for i, r := range inv.vms {
 		out[i] = contract.VirtualMachine{
-			ExternalID: strconv.Itoa(r.VMID), Name: r.Name, Status: vmStatus(r), Arch: inv.arch[r.Node],
+			ExternalID: strconv.Itoa(r.VMID), Name: r.Name, Status: vmStatus(r), Arch: inv.arch[r.Node], ArchRefused: inv.refused[r.Node],
 			HypervisorID: r.Node, ExternalScope: scope(r.Pool),
 			VCPUs: int(r.MaxCPU), MemoryMiB: r.MaxMem / mib, Tags: tags(r.Tags),
 		}
@@ -413,19 +431,21 @@ func (d *Driver) ListImages(ctx context.Context) ([]contract.MachineImage, error
 		if arch == "" {
 			arch = contract.ArchUnknown
 		}
-		out[i] = contract.MachineImage{ExternalID: strconv.Itoa(t.VMID), Name: t.Name, Arch: arch, ExternalScope: scope(t.Pool)}
+		out[i] = contract.MachineImage{ExternalID: strconv.Itoa(t.VMID), Name: t.Name, Arch: arch, ArchRefused: inv.refused[t.Node], ExternalScope: scope(t.Pool)}
 	}
 	return out, nil
 }
 
 // ListNetworks implements contract.CloudDriver: Linux and OVS bridges of
 // every online node (merged by name, since a bridge name is the same
-// network on every node) and, where SDN is configured, its VNets.
+// network on every node) and, where SDN is configured, its VNets. When some
+// of them are refused, the rest is returned with contract.ErrAccessDenied.
 func (d *Driver) ListNetworks(ctx context.Context) ([]contract.VirtualNetwork, error) {
 	var nodes []resource
 	if err := d.get(ctx, "/cluster/resources?type=node", &nodes); err != nil {
 		return nil, err
 	}
+	var refused error
 	byName := map[string]*contract.VirtualNetwork{}
 	var order []string
 	for _, n := range nodes {
@@ -438,7 +458,10 @@ func (d *Driver) ListNetworks(ctx context.Context) ([]contract.VirtualNetwork, e
 			CIDR  string `json:"cidr"`
 			CIDR6 string `json:"cidr6"`
 		}
-		if err := d.get(ctx, "/nodes/"+url.PathEscape(n.Node)+"/network", &ifaces); err != nil {
+		if err := d.get(ctx, "/nodes/"+url.PathEscape(n.Node)+"/network", &ifaces); errors.Is(err, contract.ErrAccessDenied) {
+			refused = err
+			continue
+		} else if err != nil {
 			return nil, err
 		}
 		for _, f := range ifaces {
@@ -468,20 +491,25 @@ func (d *Driver) ListNetworks(ctx context.Context) ([]contract.VirtualNetwork, e
 		Alias string `json:"alias"`
 		Zone  string `json:"zone"`
 	}
-	switch err := d.get(ctx, "/cluster/sdn/vnets", &vnets); {
+	err := d.get(ctx, "/cluster/sdn/vnets", &vnets)
+	var se *httpx.StatusError
+	switch {
 	case err == nil:
-		for _, v := range vnets {
-			name := v.Alias
-			if name == "" {
-				name = v.VNet
-			}
-			out = append(out, contract.VirtualNetwork{ExternalID: "sdn/" + v.VNet, Name: name})
-		}
-	case ctx.Err() != nil:
-		return nil, ctx.Err()
+	case errors.Is(err, contract.ErrAccessDenied):
+		refused = err
+	case errors.As(err, &se) && (se.Status == http.StatusNotFound || se.Status == http.StatusNotImplemented):
+		// A cluster without SDN has no such endpoint.
+	default:
+		return nil, err
 	}
-	// Without SDN (or the permission to read it) only bridges are listed.
-	return out, nil
+	for _, v := range vnets {
+		name := v.Alias
+		if name == "" {
+			name = v.VNet
+		}
+		out = append(out, contract.VirtualNetwork{ExternalID: "sdn/" + v.VNet, Name: name})
+	}
+	return out, refused
 }
 
 // diskKey matches the configuration keys of VM disks.
@@ -490,7 +518,8 @@ var diskKey = regexp.MustCompile(`^(scsi|virtio|sata|ide)[0-9]+$|^(efidisk|tpmst
 // ListVolumes implements contract.CloudDriver: the disks attached to VMs,
 // read from each VM's configuration (one call per VM, bounded in
 // parallel). CD-ROMs and empty slots are skipped; disks not attached to
-// any VM are not listed.
+// any VM are not listed. When some configurations are refused, the disks of
+// the other VMs are returned with contract.ErrAccessDenied.
 func (d *Driver) ListVolumes(ctx context.Context) ([]contract.Volume, error) {
 	inv, err := d.inventory(ctx)
 	if err != nil {
@@ -521,6 +550,12 @@ func (d *Driver) ListVolumes(ctx context.Context) ([]contract.Volume, error) {
 		}(i, vm)
 	}
 	wg.Wait()
+	var refused error
+	for i, err := range errs {
+		if errors.Is(err, contract.ErrAccessDenied) {
+			refused, errs[i] = err, nil
+		}
+	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
@@ -529,7 +564,7 @@ func (d *Driver) ListVolumes(ctx context.Context) ([]contract.Volume, error) {
 		out = append(out, v...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ExternalID < out[j].ExternalID })
-	return out, nil
+	return out, refused
 }
 
 // disks parses the disk entries of a VM configuration, such as

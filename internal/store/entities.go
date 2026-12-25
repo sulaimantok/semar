@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -145,9 +147,10 @@ func (s *Store) UpdateProvider(ctx context.Context, p model.Provider) (model.Pro
 }
 
 // RecordProviderValidation stores the outcome of a successful connection
-// check. A cloud fingerprint already held by another active provider fails
-// with ErrConflict.
-func (s *Store) RecordProviderValidation(ctx context.Context, id, cloudFingerprint string, apiVersions map[string]string) (model.Provider, error) {
+// check of p. A cloud fingerprint already held by another active provider
+// fails with ErrConflict. A provider removed since p was read is ErrNotFound,
+// even when its ID was registered again.
+func (s *Store) RecordProviderValidation(ctx context.Context, p model.Provider, cloudFingerprint string, apiVersions map[string]string) (model.Provider, error) {
 	if apiVersions == nil {
 		apiVersions = map[string]string{}
 	}
@@ -157,10 +160,10 @@ func (s *Store) RecordProviderValidation(ctx context.Context, id, cloudFingerpri
 	}
 	row := s.pool.QueryRow(ctx, `
 		UPDATE providers SET cloud_fingerprint = $2, max_microversions = $3, validated_at = now(), updated_at = now()
-		WHERE id = $1 AND deleted_at IS NULL
-		RETURNING `+providerColumns, id, nullIfEmpty(cloudFingerprint), micro)
-	p, err := scanProvider(row)
-	return p, mapErr(err)
+		WHERE id = $1 AND created_at = $4 AND deleted_at IS NULL
+		RETURNING `+providerColumns, p.ID, nullIfEmpty(cloudFingerprint), micro, p.CreatedAt)
+	updated, err := scanProvider(row)
+	return updated, mapErr(err)
 }
 
 // ProviderByCloudFingerprint returns the active provider holding a cloud
@@ -188,28 +191,17 @@ func (s *Store) ListProviders(ctx context.Context) ([]model.Provider, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (model.Provider, error) { return scanProvider(r) })
 }
 
-// DeleteProvider soft-deletes a provider so its history stays intact, and
-// deletes its credentials in the same transaction: secrets for a cloud SEMAR
-// no longer manages must not linger.
+// DeleteProvider deletes a provider and, through foreign keys, everything
+// recorded about it. Only the audit log keeps a trace.
 func (s *Store) DeleteProvider(ctx context.Context, id string) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return mapErr(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	tag, err := tx.Exec(ctx,
-		`UPDATE providers SET deleted_at = now(), updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM providers WHERE id = $1`, id)
 	if err != nil {
 		return mapErr(err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM provider_credentials WHERE provider_id = $1`, id); err != nil {
-		return mapErr(err)
-	}
-	return mapErr(tx.Commit(ctx))
+	return nil
 }
 
 // CreateProjectMapping maps an external scope to a project. Mapping a scope
@@ -218,11 +210,13 @@ func (s *Store) CreateProjectMapping(ctx context.Context, m model.ProjectMapping
 	if err := ValidateMappingScope(m.ExternalScope); err != nil {
 		return model.ProjectMapping{}, err
 	}
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO project_mappings (project_id, provider_id, external_scope)
-		VALUES ($1, $2, $3) RETURNING id, created_at`,
-		m.ProjectID, m.ProviderID, m.ExternalScope).Scan(&m.ID, &m.CreatedAt)
-	return m, mapErr(err)
+	err := s.changeMappings(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO project_mappings (project_id, provider_id, external_scope)
+			VALUES ($1, $2, $3) RETURNING id, created_at`,
+			m.ProjectID, m.ProviderID, m.ExternalScope).Scan(&m.ID, &m.CreatedAt)
+	}, m.ProviderID)
+	return m, err
 }
 
 // UpdateProjectMapping changes a mapping of projectID. A scope already
@@ -231,13 +225,18 @@ func (s *Store) UpdateProjectMapping(ctx context.Context, projectID string, id i
 	if err := ValidateMappingScope(externalScope); err != nil {
 		return model.ProjectMapping{}, err
 	}
-	m := model.ProjectMapping{ID: id, ProjectID: projectID}
-	err := s.pool.QueryRow(ctx, `
-		UPDATE project_mappings SET provider_id = $3, external_scope = $4
-		WHERE id = $1 AND project_id = $2
-		RETURNING provider_id, external_scope, created_at`, id, projectID, providerID, externalScope).
-		Scan(&m.ProviderID, &m.ExternalScope, &m.CreatedAt)
-	return m, mapErr(err)
+	m, err := s.GetProjectMapping(ctx, projectID, id)
+	if err != nil {
+		return m, err
+	}
+	err = s.changeMappings(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			UPDATE project_mappings SET provider_id = $3, external_scope = $4
+			WHERE id = $1 AND project_id = $2 AND provider_id = $5
+			RETURNING provider_id, external_scope, created_at`, id, projectID, providerID, externalScope, m.ProviderID).
+			Scan(&m.ProviderID, &m.ExternalScope, &m.CreatedAt)
+	}, m.ProviderID, providerID)
+	return m, err
 }
 
 // GetProjectMapping returns one mapping of projectID.
@@ -250,14 +249,46 @@ func (s *Store) GetProjectMapping(ctx context.Context, projectID string, id int6
 
 // DeleteProjectMapping removes a mapping of projectID.
 func (s *Store) DeleteProjectMapping(ctx context.Context, projectID string, id int64) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM project_mappings WHERE id = $1 AND project_id = $2`, id, projectID)
+	m, err := s.GetProjectMapping(ctx, projectID, id)
+	if err != nil {
+		return err
+	}
+	return s.changeMappings(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `DELETE FROM project_mappings WHERE id = $1 AND project_id = $2 AND provider_id = $3 RETURNING id`,
+			id, projectID, m.ProviderID).Scan(&m.ID)
+	}, m.ProviderID)
+}
+
+// changeMappings runs change and gives the stored resources of the affected
+// providers their new project in the same transaction.
+func (s *Store) changeMappings(ctx context.Context, change func(pgx.Tx) error, providerIDs ...string) error {
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return mapErr(err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	defer func() { _ = tx.Rollback(ctx) }()
+	slices.Sort(providerIDs) // a fixed order, so two changes cannot deadlock
+	providerIDs = slices.Compact(providerIDs)
+	for _, id := range providerIDs {
+		if _, err := lockProvider(ctx, tx, id); errors.Is(err, ErrNotFound) {
+			return ErrInvalidReference
+		} else if err != nil {
+			return err
+		}
 	}
-	return nil
+	if err := change(tx); err != nil {
+		return mapErr(err)
+	}
+	for _, id := range providerIDs {
+		scopes, err := scopeProjects(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := reassignProjects(ctx, tx, id, newOwnership(scopes)); err != nil {
+			return err
+		}
+	}
+	return mapErr(tx.Commit(ctx))
 }
 
 // ListProjectMappings returns a project's mappings ordered by provider and scope.

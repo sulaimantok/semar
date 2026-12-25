@@ -223,20 +223,18 @@ func (s *server) capacity(ctx context.Context, params gen.GetCapacityParams) (ge
 		return gen.Capacity{}, err
 	}
 	out := gen.Capacity{Vms: gen.VMCapacity{
-		Total:     c.VMs.Total,
-		Vcpus:     c.VMs.VCPUs,
-		MemoryMiB: c.VMs.MemoryMiB,
-		ByStatus:  toCounts(c.VMs.ByStatus),
-		ByArch:    toCounts(c.VMs.ByArch),
+		Total:      c.VMs.Total,
+		Vcpus:      c.VMs.VCPUs,
+		MemoryMiB:  c.VMs.MemoryMiB,
+		ByStatus:   toCounts(c.VMs.ByStatus),
+		ByArch:     toCounts(c.VMs.ByArch),
+		Incomplete: c.VMs.Incomplete,
 	}}
 	if h := c.Hypervisors; h != nil {
-		out.Hypervisors = &gen.HypervisorCapacity{
-			Total:         h.Total,
-			Vcpus:         h.VCPUs,
-			VcpusUsed:     h.VCPUsUsed,
-			MemoryMiB:     h.MemoryMiB,
-			MemoryMiBUsed: h.MemoryMiBUsed,
-			ByArch:        toCounts(h.ByArch),
+		out.Hypervisors = &gen.HypervisorCapacity{Total: h.Total, ByArch: toCounts(h.ByArch), Incomplete: h.Incomplete}
+		if h.Known > 0 || h.Total == 0 && !h.Incomplete {
+			out.Hypervisors.Vcpus, out.Hypervisors.VcpusUsed = &h.VCPUs, &h.VCPUsUsed
+			out.Hypervisors.MemoryMiB, out.Hypervisors.MemoryMiBUsed = &h.MemoryMiB, &h.MemoryMiBUsed
 		}
 	}
 	return out, nil
@@ -283,6 +281,10 @@ func (s *server) getSyncStatus(ctx context.Context, providerID string) (gen.Sync
 	if err != nil {
 		return gen.SyncStatus{}, err
 	}
+	denied := make([]gen.DeniedList, len(st.DeniedLists))
+	for i, l := range st.DeniedLists {
+		denied[i] = gen.DeniedList(l)
+	}
 	return gen.SyncStatus{
 		ProviderId:          st.ProviderID,
 		Status:              gen.SyncStatusStatus(st.Status),
@@ -291,6 +293,7 @@ func (s *server) getSyncStatus(ctx context.Context, providerID string) (gen.Sync
 		LastObservedAt:      st.LastObservedAt,
 		ConsecutiveFailures: st.ConsecutiveFailures,
 		LastError:           lastErrorFor(p, st.LastError),
+		DeniedLists:         denied,
 	}, nil
 }
 

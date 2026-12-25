@@ -34,7 +34,7 @@ type SettingsStore interface {
 	CreateProvider(ctx context.Context, p model.Provider) (model.Provider, error)
 	UpdateProvider(ctx context.Context, p model.Provider) (model.Provider, error)
 	DeleteProvider(ctx context.Context, id string) error
-	RecordProviderValidation(ctx context.Context, id, cloudFingerprint string, apiVersions map[string]string) (model.Provider, error)
+	RecordProviderValidation(ctx context.Context, p model.Provider, cloudFingerprint string, apiVersions map[string]string) (model.Provider, error)
 	ProviderByCloudFingerprint(ctx context.Context, cloudFingerprint string) (model.Provider, error)
 }
 
@@ -298,7 +298,6 @@ func (s *server) createProjectMapping(ctx context.Context, projectID string, bod
 	if _, err := st.GetProject(ctx, projectID); err != nil {
 		return model.ProjectMapping{}, err
 	}
-	// Mappings to removed providers are rejected even though the row exists.
 	if _, err := st.GetProvider(ctx, body.ProviderId); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return model.ProjectMapping{}, &apiError{status: http.StatusUnprocessableEntity, detail: "provider " + body.ProviderId + " does not exist"}

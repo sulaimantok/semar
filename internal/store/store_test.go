@@ -154,7 +154,7 @@ func TestProviderLifecycle(t *testing.T) {
 	if err := st.DeleteProvider(ctx, "os-jkt"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("delete twice: %v, want ErrNotFound", err)
 	}
-	// After a soft delete the cloud may be registered again.
+	// After removal the cloud may be registered again.
 	if _, err := st.CreateProvider(ctx, provider("os-jkt-new", p.Fingerprint)); err != nil {
 		t.Fatalf("re-register after delete: %v", err)
 	}

@@ -27,6 +27,7 @@ type fakePVE struct {
 	t        *testing.T
 	calls    atomic.Int32
 	noSDN    bool
+	fail     map[string]int // path → status
 	standalo bool
 
 	mu            sync.Mutex
@@ -48,6 +49,10 @@ func (f *fakePVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := strings.TrimPrefix(r.URL.Path, "/api2/json")
+	if status := f.fail[p]; status != 0 {
+		w.WriteHeader(status)
+		return
+	}
 	switch {
 	case p == "/version":
 		data(w, map[string]any{"version": "9.2.1", "release": "9.2"})
@@ -415,5 +420,33 @@ func TestVolumesFromVMConfigs(t *testing.T) {
 		if g := sizeGiB(in); g != want {
 			t.Errorf("sizeGiB(%q) = %d, want %d", in, g, want)
 		}
+	}
+}
+
+func TestRefusedPartsAreReportedWithTheRest(t *testing.T) {
+	f := &fakePVE{t: t, fail: map[string]int{
+		"/nodes/pve1/qemu/100/config": http.StatusForbidden,
+		"/cluster/sdn/vnets":          http.StatusForbidden,
+	}}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	d := newDriver(t, srv.URL)
+
+	vols, err := d.ListVolumes(context.Background())
+	if !errors.Is(err, contract.ErrAccessDenied) || len(vols) != 1 || vols[0].AttachedTo != "101" {
+		t.Errorf("volumes = %+v, %v", vols, err)
+	}
+	nets, err := d.ListNetworks(context.Background())
+	if !errors.Is(err, contract.ErrAccessDenied) || len(nets) != 2 {
+		t.Errorf("networks = %+v, %v", nets, err)
+	}
+
+	f.fail = map[string]int{"/cluster/sdn/vnets": http.StatusInternalServerError}
+	if _, err := d.ListNetworks(context.Background()); !contract.IsRetryable(err) {
+		t.Errorf("failing SDN endpoint: %v, want a retryable error", err)
+	}
+	f.fail = map[string]int{"/cluster/resources": http.StatusUnauthorized}
+	if _, err := d.ListVMs(context.Background()); !errors.Is(err, contract.ErrUnauthorized) || errors.Is(err, contract.ErrAccessDenied) {
+		t.Errorf("refused token: %v", err)
 	}
 }

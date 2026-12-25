@@ -45,6 +45,7 @@ function render(me: unknown, extra: Parameters<typeof stubApi>[0] = {}) {
         lastAttemptAt: new Date().toISOString(),
         consecutiveFailures: 1,
         lastError: "",
+        deniedLists: ["hypervisor_capacity", "network"],
       }),
     "GET /api/v1/providers/pve-lab/credentials": () => json(200, { items: [credential] }),
     ...extra,
@@ -64,6 +65,7 @@ describe("ProviderDetailPage", () => {
     const calls = render(operator);
     expect(await screen.findByText("proxmox:abc")).toBeTruthy();
     expect(await screen.findByText("degraded")).toBeTruthy();
+    expect(screen.getByText(/^hypervisor capacity, networks\. /)).toBeTruthy();
     expect(screen.getByText(/Only global admins can view or manage credentials/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remove provider" })).toBeNull();
     expect(calls.some((r) => new URL(r.url).pathname.endsWith("/credentials"))).toBe(false);
@@ -103,15 +105,74 @@ describe("ProviderDetailPage", () => {
     expect(screen.queryByDisplayValue("s3cret")).toBeNull();
   });
 
-  it("removes the provider only after confirmation", async () => {
+  async function openRemoval() {
+    const trigger = await screen.findByRole("button", { name: "Remove provider" });
+    fireEvent.click(trigger);
+    return {
+      trigger,
+      input: screen.getByLabelText("Type PVE Lab to continue") as HTMLInputElement,
+      confirm: screen.getByRole("button", { name: "Remove PVE Lab" }) as HTMLButtonElement,
+    };
+  }
+
+  it("removes the provider only after its exact name is typed", async () => {
     const deleted = vi.fn(() => new Response(null, { status: 204 }));
     render(admin, { "DELETE /api/v1/providers/pve-lab": deleted });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Remove provider" }));
+    const { trigger, input, confirm } = await openRemoval();
+    expect(document.activeElement).toBe(input);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const warning = document.getElementById(input.getAttribute("aria-describedby")!);
+    expect(warning?.textContent).toMatch(/history are deleted/);
+
+    for (const wrong of ["", "PVE", "pve lab", "PVE Lab ", "PVE  Lab", "pve-lab"]) {
+      fireEvent.change(input, { target: { value: wrong } });
+      expect(confirm.disabled, wrong).toBe(true);
+      fireEvent.submit(input.form!);
+    }
     expect(deleted).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm remove" }));
+
+    fireEvent.change(input, { target: { value: "PVE Lab" } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
     expect(await screen.findByText("providers list")).toBeTruthy();
     expect(deleted).toHaveBeenCalledOnce();
+  });
+
+  it("forgets the typed name when removal is cancelled", async () => {
+    render(admin);
+    const cancels: Record<string, () => void> = {
+      button: () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })),
+      escape: () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }),
+      trigger: () => fireEvent.click(screen.getByRole("button", { name: "Remove provider" })),
+    };
+    for (const [how, cancel] of Object.entries(cancels)) {
+      const { trigger, input, confirm } = await openRemoval();
+      expect(input.value, how).toBe("");
+      expect(confirm.disabled, how).toBe(true);
+      fireEvent.change(input, { target: { value: "PVE Lab" } });
+      cancel();
+      expect(screen.queryByLabelText("Type PVE Lab to continue"), how).toBeNull();
+      expect(document.activeElement, how).toBe(trigger);
+    }
+  });
+
+  it("keeps Cancel usable while removing and after a failure", async () => {
+    let answer: (r: Response) => void = () => {};
+    render(admin, { "DELETE /api/v1/providers/pve-lab": () => new Promise<Response>((resolve) => (answer = resolve)) });
+    const { input, confirm } = await openRemoval();
+    fireEvent.change(input, { target: { value: "PVE Lab" } });
+    fireEvent.click(confirm);
+    expect(((await screen.findByRole("button", { name: "Removing…" })) as HTMLButtonElement).disabled).toBe(true);
+    const cancel = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(false);
+
+    answer(problem(500, "Internal Server Error"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(document.activeElement).toBe(input);
+    fireEvent.click(cancel);
+    await openRemoval();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("edits only the changed fields", async () => {

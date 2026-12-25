@@ -34,6 +34,8 @@ type fakeCloud struct {
 	noPlacement bool
 	// failCompute answers every compute call with this status.
 	failCompute int
+	// refuse answers 403 to paths with this prefix.
+	refuse string
 	// tokenProject, when non-empty, filters Nova/Cinder listings unless all_tenants=1.
 	tokenProject string
 	// authHook overrides POST /identity/v3/auth/tokens when returning a non-zero status.
@@ -210,6 +212,10 @@ func (c *fakeCloud) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("X-Auth-Token") != tok || tok == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]any{"code": 401}})
+		return
+	}
+	if c.refuse != "" && strings.HasPrefix(p, c.refuse) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"message": "Policy doesn't allow this to be performed."})
 		return
 	}
 	if c.failCompute != 0 && strings.HasPrefix(p, "/compute") {
@@ -774,6 +780,42 @@ func TestWithoutPlacementUsesNovaNumbers(t *testing.T) {
 	}
 	if hs[1].Arch != contract.ArchUnknown || hs[0].VCPUs != 0 {
 		t.Fatalf("hypervisors without Placement = %+v", hs)
+	}
+}
+
+func TestRefusedPlacementMakesCapacityUnknown(t *testing.T) {
+	c := newFakeCloud(t)
+	c.refuse = "/placement/resource_providers/11111111"
+	hs, err := c.driver(t).ListHypervisors(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hs[0].CapacityUnknown || hs[0].VCPUs != 0 || hs[0].Arch != contract.ArchAMD64 {
+		t.Errorf("refused hypervisor = %+v", hs[0])
+	}
+	if hs[1].CapacityUnknown || hs[1].VCPUs != 128 {
+		t.Errorf("other hypervisor = %+v", hs[1])
+	}
+}
+
+func TestOnlyRefusedOperationsAreAccessDenied(t *testing.T) {
+	c := newFakeCloud(t)
+	c.servers = 2
+	d := c.driver(t)
+	c.refuse = "/compute/v2.1/os-hypervisors"
+	if _, err := d.ListHypervisors(context.Background()); !errors.Is(err, contract.ErrAccessDenied) {
+		t.Errorf("refused hypervisors: %v", err)
+	}
+	if vms, err := d.ListVMs(context.Background()); err != nil || len(vms) != 2 || vms[0].HypervisorID != "" {
+		t.Errorf("VMs without hypervisor access = %+v, %v", vms, err)
+	}
+
+	c.refuse = ""
+	c.authHook = func(map[string]any) (int, any) { return http.StatusUnauthorized, map[string]any{} }
+	c.revokeToken()
+	_, err := d.ListNetworks(context.Background())
+	if !errors.Is(err, contract.ErrUnauthorized) || errors.Is(err, contract.ErrAccessDenied) {
+		t.Errorf("refused login: %v", err)
 	}
 }
 

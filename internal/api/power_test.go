@@ -156,7 +156,7 @@ func (m *memPowerStore) UpdateProvider(context.Context, model.Provider) (model.P
 	return model.Provider{}, nil
 }
 func (m *memPowerStore) DeleteProvider(context.Context, string) error { return nil }
-func (m *memPowerStore) RecordProviderValidation(context.Context, string, string, map[string]string) (model.Provider, error) {
+func (m *memPowerStore) RecordProviderValidation(context.Context, model.Provider, string, map[string]string) (model.Provider, error) {
 	return model.Provider{}, nil
 }
 func (m *memPowerStore) ProviderByCloudFingerprint(context.Context, string) (model.Provider, error) {

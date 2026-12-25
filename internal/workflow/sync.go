@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.temporal.io/sdk/activity"
@@ -13,6 +14,7 @@ import (
 	"github.com/sulaimantok/semar/internal/driver/contract"
 	"github.com/sulaimantok/semar/internal/driver/registry"
 	"github.com/sulaimantok/semar/internal/metrics"
+	"github.com/sulaimantok/semar/internal/model"
 	"github.com/sulaimantok/semar/internal/requestid"
 	"github.com/sulaimantok/semar/internal/store"
 )
@@ -46,11 +48,14 @@ type InventorySummary struct {
 	// Skipped is set when the provider was removed; its schedule is deleted
 	// at the next reconciliation.
 	Skipped bool
+	// Denied names the lists the provider refused; the rest was synced.
+	Denied []store.DeniedList
 }
 
-// DriverResolver returns the driver for a provider.
+// DriverResolver returns the driver for a provider and the provider it was
+// built from, which is also set when only building the driver failed.
 type DriverResolver interface {
-	Driver(ctx context.Context, providerID string) (contract.CloudDriver, error)
+	Driver(ctx context.Context, providerID string) (contract.CloudDriver, model.Provider, error)
 }
 
 // StaticDrivers is a DriverResolver backed by a fixed map (tests).
@@ -60,18 +65,18 @@ type StaticDrivers map[string]contract.CloudDriver
 var ErrUnknownProvider = errors.New("unknown provider")
 
 // Driver implements DriverResolver.
-func (s StaticDrivers) Driver(_ context.Context, providerID string) (contract.CloudDriver, error) {
+func (s StaticDrivers) Driver(_ context.Context, providerID string) (contract.CloudDriver, model.Provider, error) {
 	d, ok := s[providerID]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrUnknownProvider, providerID)
+		return nil, model.Provider{}, fmt.Errorf("%w: %s", ErrUnknownProvider, providerID)
 	}
-	return d, nil
+	return d, model.Provider{ID: providerID}, nil
 }
 
 // InventoryStore persists sync results; *store.Store implements it.
 type InventoryStore interface {
 	ApplySnapshot(ctx context.Context, snap store.Snapshot, orphanAfter int) (store.SyncResult, error)
-	RecordSyncFailure(ctx context.Context, providerID, reason string) (store.SyncHealth, error)
+	RecordSyncFailure(ctx context.Context, providerID string, providerCreatedAt time.Time, reason string) (store.SyncHealth, error)
 }
 
 var _ InventoryStore = (*store.Store)(nil)
@@ -109,7 +114,7 @@ type SyncMetrics struct {
 func NewSyncMetrics(reg *metrics.Registry) *SyncMetrics {
 	return &SyncMetrics{
 		syncs: reg.Counter("semar_inventory_syncs_total",
-			"Inventory syncs by provider and outcome (success, failure, skipped, stale).", "provider", "outcome"),
+			"Inventory syncs by provider and outcome (success, partial, failure, skipped, stale).", "provider", "outcome"),
 		duration: reg.Histogram("semar_inventory_sync_duration_seconds",
 			"Duration of inventory syncs, listing and persisting.", metrics.SyncBuckets, "provider"),
 		lastSuccess: reg.Gauge("semar_inventory_last_success_timestamp_seconds",
@@ -119,17 +124,19 @@ func NewSyncMetrics(reg *metrics.Registry) *SyncMetrics {
 	}
 }
 
-func (m *SyncMetrics) record(provider, outcome string, took time.Duration, vms int) {
+func (m *SyncMetrics) record(provider, outcome string, took time.Duration, s InventorySummary) {
 	if m == nil {
 		return
 	}
 	m.syncs.Inc(provider, outcome)
-	if outcome == "success" || outcome == "stale" {
+	if outcome == "success" || outcome == "partial" || outcome == "stale" {
 		m.duration.Observe(took.Seconds(), provider)
 	}
-	if outcome == "success" {
+	if outcome == "success" || outcome == "partial" {
 		m.lastSuccess.Set(float64(time.Now().Unix()), provider)
-		m.resources.Set(float64(vms), provider)
+		if !slices.Contains(s.Denied, store.DeniedList(store.KindVM)) {
+			m.resources.Set(float64(s.VMs), provider)
+		}
 	}
 }
 
@@ -147,14 +154,16 @@ func (a *Activities) CollectInventory(ctx context.Context, in SyncInput) (s Inve
 			outcome = "skipped"
 		case s.Stale:
 			outcome = "stale"
+		case len(s.Denied) > 0:
+			outcome = "partial"
 		}
-		a.Metrics.record(in.ProviderID, outcome, time.Since(start), s.VMs)
+		a.Metrics.record(in.ProviderID, outcome, time.Since(start), s)
 	}()
 	// Provider calls carry the run ID as correlation ID, so a sync can be
 	// traced from Temporal to the provider's logs (X-OpenStack-Request-ID).
 	ctx = requestid.With(ctx, runID(ctx))
 
-	d, err := a.Drivers.Driver(ctx, in.ProviderID)
+	d, p, err := a.Drivers.Driver(ctx, in.ProviderID)
 	if errors.Is(err, ErrUnknownProvider) {
 		// Removed since the schedule fired: expected, not a failure.
 		activity.GetLogger(ctx).Info("provider removed; sync skipped", "provider", in.ProviderID)
@@ -169,17 +178,17 @@ func (a *Activities) CollectInventory(ctx context.Context, in SyncInput) (s Inve
 			// status and skip until a discovery credential is stored, without
 			// an activity error on every interval.
 			activity.GetLogger(ctx).Warn("no discovery credential; sync skipped", "provider", in.ProviderID)
-			a.recordFailure(ctx, in.ProviderID, err)
+			a.recordFailure(ctx, p, err)
 			return InventorySummary{ProviderID: in.ProviderID, Skipped: true}, nil
 		case errors.Is(err, registry.ErrCredentialUnreadable):
 			// A wrong or missing KEK on this worker: retrying cannot help;
 			// the sync status says why.
-			a.recordFailure(ctx, in.ProviderID, err)
+			a.recordFailure(ctx, p, err)
 			return InventorySummary{}, temporal.NewNonRetryableApplicationError(err.Error(), errTypeProviderNonRetryable, err)
 		case errors.Is(err, contract.ErrUnauthorized):
 			// A stored credential that cannot be used (malformed for this
 			// provider type): retrying cannot help.
-			a.recordFailure(ctx, in.ProviderID, err)
+			a.recordFailure(ctx, p, err)
 			return InventorySummary{}, temporal.NewNonRetryableApplicationError(err.Error(), errTypeProviderNonRetryable, err)
 		}
 		return InventorySummary{}, temporal.NewApplicationErrorWithCause(err.Error(), errTypeProviderRetryable, err)
@@ -193,7 +202,7 @@ func (a *Activities) CollectInventory(ctx context.Context, in SyncInput) (s Inve
 
 	inv, err := collect(ctx, d)
 	if err != nil {
-		a.recordFailure(ctx, in.ProviderID, err)
+		a.recordFailure(ctx, p, err)
 		return InventorySummary{}, err
 	}
 	s = InventorySummary{
@@ -204,6 +213,11 @@ func (a *Activities) CollectInventory(ctx context.Context, in SyncInput) (s Inve
 		Networks:    len(inv.networks),
 		Volumes:     len(inv.volumes),
 		ObservedAt:  observedAt,
+		Denied:      inv.denied,
+	}
+	for _, refusal := range inv.refusals {
+		activity.GetLogger(ctx).Warn("provider refused a list; its resources keep their last known state",
+			"provider", in.ProviderID, "error", refusal)
 	}
 	if a.Inventory == nil {
 		return s, nil
@@ -213,7 +227,9 @@ func (a *Activities) CollectInventory(ctx context.Context, in SyncInput) (s Inve
 	if orphanAfter <= 0 {
 		orphanAfter = DefaultOrphanAfter
 	}
-	res, err := a.Inventory.ApplySnapshot(ctx, inv.snapshot(in.ProviderID, observedAt), orphanAfter)
+	snap := inv.snapshot(in.ProviderID, observedAt)
+	snap.ProviderCreatedAt = p.CreatedAt
+	res, err := a.Inventory.ApplySnapshot(ctx, snap, orphanAfter)
 	switch {
 	case errors.Is(err, store.ErrStaleSnapshot):
 		// A newer sync already landed; this result is obsolete, not a failure.
@@ -240,12 +256,12 @@ func runID(ctx context.Context) (id string) {
 	return activity.GetInfo(ctx).WorkflowExecution.RunID
 }
 
-func (a *Activities) recordFailure(ctx context.Context, providerID string, cause error) {
+func (a *Activities) recordFailure(ctx context.Context, p model.Provider, cause error) {
 	if a.Inventory == nil {
 		return
 	}
-	if _, err := a.Inventory.RecordSyncFailure(ctx, providerID, cause.Error()); err != nil {
-		activity.GetLogger(ctx).Warn("record sync failure", "provider", providerID, "error", err)
+	if _, err := a.Inventory.RecordSyncFailure(ctx, p.ID, p.CreatedAt, cause.Error()); err != nil {
+		activity.GetLogger(ctx).Warn("record sync failure", "provider", p.ID, "error", err)
 	}
 }
 
@@ -282,6 +298,6 @@ func SyncProviderWorkflow(ctx workflow.Context, in SyncInput) (InventorySummary,
 	workflow.GetLogger(ctx).Info("inventory synced",
 		"provider", s.ProviderID, "hypervisors", s.Hypervisors, "vms", s.VMs,
 		"images", s.Images, "networks", s.Networks, "volumes", s.Volumes,
-		"created", s.Created, "updated", s.Updated, "orphaned", s.Orphaned, "stale", s.Stale)
+		"created", s.Created, "updated", s.Updated, "orphaned", s.Orphaned, "stale", s.Stale, "denied", s.Denied)
 	return s, nil
 }

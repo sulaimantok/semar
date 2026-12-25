@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { useIsAdmin } from "@/modules/auth";
@@ -8,10 +8,12 @@ import { formatAge } from "@/shared/utils/format";
 import { ApiErrorAlert } from "../../components/api-error-alert";
 import { useDeleteProvider } from "../../hooks/use-settings-mutations";
 import { useProvider, useSites, useSyncStatus } from "../../hooks/use-settings-queries";
+import type { IDeniedList } from "../../services/settings-service";
 
 import { ConnectionCard } from "./components/connection-card";
 import { CredentialsSection } from "./components/credentials-section";
 import { EditProviderForm } from "./components/edit-provider-form";
+import { RemoveProviderForm } from "./components/remove-provider-form";
 import { providerDetailStyles as styles } from "./provider-detail.styles";
 
 const healthDot: Record<string, string> = {
@@ -20,10 +22,26 @@ const healthDot: Record<string, string> = {
   unreachable: styles.dotUnreachable,
 };
 
+const deniedListLabel: Record<IDeniedList, string> = {
+  hypervisor: "hypervisors",
+  hypervisor_capacity: "hypervisor capacity",
+  hypervisor_arch: "CPU architecture",
+  vm: "VMs",
+  image: "images",
+  network: "networks",
+  volume: "volumes",
+  security_group: "security groups",
+};
+
 export function ProviderDetailPage() {
   const { providerId = "" } = useParams();
   const isAdmin = useIsAdmin();
   const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const removeFormId = useId();
+  const remove = useDeleteProvider();
+  const navigate = useNavigate();
   const provider = useProvider(providerId);
   const sites = useSites();
 
@@ -39,6 +57,18 @@ export function ProviderDetailPage() {
     );
   }
   const p = provider.data;
+
+  function cancelRemove() {
+    setRemoving(false);
+    removeButton.current?.focus();
+  }
+
+  function toggleRemove() {
+    if (removing) return cancelRemove();
+    remove.reset();
+    setRemoving(true);
+  }
+
   const site = p.siteId ? (sites.data?.find((s) => s.id === p.siteId)?.name ?? p.siteId) : undefined;
 
   return (
@@ -55,11 +85,31 @@ export function ProviderDetailPage() {
                 Edit
               </button>
             )}
-            <DeleteProvider providerId={p.id} name={p.name} />
+            <button
+              ref={removeButton}
+              type="button"
+              className={styles.danger}
+              aria-expanded={removing}
+              aria-controls={removing ? removeFormId : undefined}
+              onClick={toggleRemove}
+            >
+              Remove provider
+            </button>
           </div>
         )}
       </div>
 
+      {isAdmin && removing && (
+        <RemoveProviderForm
+          key={p.id}
+          id={removeFormId}
+          name={p.name}
+          isPending={remove.isPending}
+          error={remove.error}
+          onRemove={() => remove.mutate(p.id, { onSuccess: () => navigate("/settings/providers", { replace: true }) })}
+          onCancel={cancelRemove}
+        />
+      )}
       {isAdmin && editing && <EditProviderForm provider={p} onDone={() => setEditing(false)} />}
 
       <div className={styles.grid}>
@@ -130,6 +180,14 @@ function SyncStatusCard({ providerId, site }: { providerId: string; site: string
           <dd className={styles.factValue}>{formatAge(status.data.lastAttemptAt)}</dd>
           <dt className={styles.factLabel}>Failures</dt>
           <dd className={styles.factValue}>{status.data.consecutiveFailures}</dd>
+          {status.data.deniedLists.length > 0 && (
+            <>
+              <dt className={styles.factLabel}>Access refused</dt>
+              <dd className={styles.refused}>
+                {status.data.deniedLists.map((l) => deniedListLabel[l]).join(", ")}. SEMAR keeps their last known state.
+              </dd>
+            </>
+          )}
           {status.data.lastError && (
             <>
               <dt className={styles.factLabel}>Last error</dt>
@@ -139,37 +197,5 @@ function SyncStatusCard({ providerId, site }: { providerId: string; site: string
         </dl>
       )}
     </section>
-  );
-}
-
-/** Two-step delete: the first click only arms the confirmation. */
-function DeleteProvider({ providerId, name }: { providerId: string; name: string }) {
-  const [armed, setArmed] = useState(false);
-  const del = useDeleteProvider();
-  const navigate = useNavigate();
-
-  if (!armed) {
-    return (
-      <button type="button" className={styles.danger} onClick={() => setArmed(true)}>
-        Remove provider
-      </button>
-    );
-  }
-  return (
-    <div className={styles.confirm}>
-      <span>Remove {name} and its credentials? Its inventory stops syncing.</span>
-      <button
-        type="button"
-        className={styles.danger}
-        disabled={del.isPending}
-        onClick={() => del.mutate(providerId, { onSuccess: () => navigate("/settings/providers", { replace: true }) })}
-      >
-        {del.isPending ? "Removing…" : "Confirm remove"}
-      </button>
-      <button type="button" className={styles.secondary} onClick={() => setArmed(false)}>
-        Cancel
-      </button>
-      <ApiErrorAlert error={del.error} />
-    </div>
   );
 }

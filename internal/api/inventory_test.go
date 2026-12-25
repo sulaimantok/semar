@@ -213,6 +213,54 @@ func TestCapacityTotals(t *testing.T) {
 	}
 }
 
+func TestRefusedListsAreVisibleToTheirProvidersOnly(t *testing.T) {
+	a := newInventoryAPI(t)
+	refused := store.Snapshot{ProviderID: "os-jkt", ObservedAt: syncedAt.Add(time.Minute),
+		Resources: []store.ObservedResource{{Kind: store.KindHypervisor, ExternalID: "hv", Name: "hv", Status: "up"}},
+		Denied:    []store.DeniedList{store.DeniedList(store.KindVM), store.DeniedHypervisorCapacity}}
+	if _, err := a.st.ApplySnapshot(t.Context(), refused, 1); err != nil {
+		t.Fatal(err)
+	}
+	capacity := func(query string) gen.Capacity {
+		t.Helper()
+		var c gen.Capacity
+		a.expect(a.call("GET", "/api/v1/capacity"+query, ""), http.StatusOK, &c)
+		return c
+	}
+
+	var st gen.SyncStatus
+	a.expect(a.call("GET", "/api/v1/providers/os-jkt/sync-status", ""), http.StatusOK, &st)
+	if st.Status != gen.Degraded || !reflect.DeepEqual(st.DeniedLists, []gen.DeniedList{"vm", "hypervisor_capacity"}) {
+		t.Errorf("sync status = %+v", st)
+	}
+	c := capacity("?providerId=os-jkt")
+	if h := c.Hypervisors; c.Vms.Total != 1 || !c.Vms.Incomplete || !h.Incomplete || h.Total != 1 || h.Vcpus != nil || h.MemoryMiBUsed != nil {
+		t.Errorf("capacity with refused lists = %+v / %+v", c.Vms, h)
+	}
+	if c := capacity("?providerId=pve-lab"); c.Vms.Incomplete || c.Hypervisors.Incomplete {
+		t.Errorf("capacity of the other provider = %+v / %+v", c.Vms, c.Hypervisors)
+	}
+
+	for _, tc := range []struct {
+		user, query string
+		binding     auth.RoleBinding
+		want        bool
+	}{
+		{"viewer", "", auth.RoleBinding{Role: auth.RoleViewer}, true},
+		{"payment", "", auth.RoleBinding{Role: auth.RoleViewer, ProjectID: "payment"}, true},
+		{"os", "", auth.RoleBinding{Role: auth.RoleViewer, ProviderID: "os-jkt"}, true},
+		// search is not mapped to os-jkt, and must not learn who is.
+		{"search", "", auth.RoleBinding{Role: auth.RoleViewer, ProjectID: "search"}, false},
+		{"search2", "?projectId=payment", auth.RoleBinding{Role: auth.RoleViewer, ProjectID: "search"}, false},
+		{"pve", "?providerId=os-jkt", auth.RoleBinding{Role: auth.RoleViewer, ProviderID: "pve-lab"}, false},
+	} {
+		a.loginAs(t, tc.user, tc.binding)
+		if got := capacity(tc.query).Vms.Incomplete; got != tc.want {
+			t.Errorf("%s%s: incomplete = %t, want %t", tc.user, tc.query, got, tc.want)
+		}
+	}
+}
+
 func TestResourcesSiteAndArchFilters(t *testing.T) {
 	a := newInventoryAPI(t)
 	a.expect(a.call("POST", "/api/v1/sites", `{"id":"site-b","name":"Site B"}`), http.StatusCreated, nil)
@@ -238,7 +286,7 @@ func TestResourcesSiteAndArchFilters(t *testing.T) {
 
 	var c gen.Capacity
 	a.expect(a.call("GET", "/api/v1/capacity?siteId=site-b", ""), http.StatusOK, &c)
-	if c.Vms.Total != 1 || c.Hypervisors == nil || c.Hypervisors.Total != 1 || c.Hypervisors.Vcpus != 16 {
+	if c.Vms.Total != 1 || c.Hypervisors == nil || c.Hypervisors.Total != 1 || c.Hypervisors.Vcpus == nil || *c.Hypervisors.Vcpus != 16 {
 		t.Fatalf("site capacity = %+v / %+v", c.Vms, c.Hypervisors)
 	}
 }

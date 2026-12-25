@@ -265,14 +265,16 @@ func (s *server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	sess := &console.Session{
 		Browser: c, Target: tgt,
 		IdleTimeout: s.opts.ConsoleIdleTimeout, MaxDuration: s.opts.ConsoleMaxDuration,
-		RecheckEvery: time.Minute,
+		RecheckEvery: s.opts.ConsoleRecheckEvery,
 		Check: func(ctx context.Context) error {
 			fresh, err := s.opts.Auth.PrincipalForSession(ctx, sessionHash)
 			if err != nil {
 				return err
 			}
-			_, err = s.consoleVM(auth.WithPrincipal(ctx, fresh), fresh, tok.ProviderID, tok.ExternalID)
-			return err
+			if _, err = s.consoleVM(auth.WithPrincipal(ctx, fresh), fresh, tok.ProviderID, tok.ExternalID); err != nil {
+				return err
+			}
+			return s.stillRegistered(ctx, provider)
 		},
 	}
 	res, err := sess.Run(ctx)
@@ -289,6 +291,19 @@ func (s *server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	// The request context may be done (the browser left); the audit
 	// event must still be written.
 	_ = s.audit(context.WithoutCancel(ctx), "", "console.close", target, outcome, closeDetails)
+}
+
+// stillRegistered fails with ErrNotFound once p was removed, even when its ID
+// was registered again.
+func (s *server) stillRegistered(ctx context.Context, p model.Provider) error {
+	cur, err := s.opts.Settings.GetProvider(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	if !cur.CreatedAt.Equal(p.CreatedAt) {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 // consoleErrorClass is a short label for the audit log; provider error text

@@ -231,14 +231,14 @@ export interface paths {
         post?: never;
         /**
          * Remove a mapping
-         * @description Resources it assigned become unassigned (or follow another rule) on the next sync.
+         * @description Resources it assigned become unassigned, or follow another rule, at once.
          */
         delete: operations["deleteProjectMapping"];
         options?: never;
         head?: never;
         /**
          * Change a mapping's provider or external scope
-         * @description Ownership of resources follows on the next sync of the affected providers.
+         * @description The project of saved resources changes with it, also when the provider currently refuses to list them.
          */
         patch: operations["updateProjectMapping"];
         trace?: never;
@@ -278,7 +278,13 @@ export interface paths {
         get: operations["getProvider"];
         put?: never;
         post?: never;
-        /** Remove a provider (soft delete; history is kept) */
+        /**
+         * Remove a provider and everything recorded about it
+         * @description Permanently deletes the provider with its credentials, project
+         *     mappings, role bindings, resources, resource history and sync status.
+         *     Nothing at the cloud changes, and the audit log keeps its events. The
+         *     ID can be registered again and starts empty.
+         */
         delete: operations["deleteProvider"];
         options?: never;
         head?: never;
@@ -467,6 +473,7 @@ export interface paths {
          *     never see aggregates outside their projects. Physical (hypervisor)
          *     capacity is included only for global bindings and only when no
          *     project filter is set. Orphaned resources are not counted.
+         *     `incomplete` marks totals that miss data a provider refused to share.
          */
         get: operations["getCapacity"];
         put?: never;
@@ -592,24 +599,45 @@ export interface components {
             memoryMiB: number;
             byStatus: components["schemas"]["CountByKey"][];
             byArch: components["schemas"]["CountByKey"][];
+            /**
+             * @description A provider refused to list its VMs. The totals count only what is
+             *     known, so 0 does not mean that there are none.
+             */
+            incomplete: boolean;
         };
+        /**
+         * @description The vCPU and memory fields are left out when no counted hypervisor has
+         *     known capacity.
+         */
         HypervisorCapacity: {
             /** Format: int64 */
             total: number;
             /** Format: int64 */
-            vcpus: number;
+            vcpus?: number;
             /** Format: int64 */
-            vcpusUsed: number;
+            vcpusUsed?: number;
             /** Format: int64 */
-            memoryMiB: number;
+            memoryMiB?: number;
             /** Format: int64 */
-            memoryMiBUsed: number;
+            memoryMiBUsed?: number;
             byArch: components["schemas"]["CountByKey"][];
+            /**
+             * @description A provider refused its hypervisors or their capacity. The totals
+             *     count only what is known.
+             */
+            incomplete: boolean;
         };
         Capacity: {
             vms: components["schemas"]["VMCapacity"];
             hypervisors?: components["schemas"]["HypervisorCapacity"];
         };
+        /**
+         * @description An inventory list the provider refused for lack of access rights.
+         *     `hypervisor_capacity` and `hypervisor_arch` mean the hypervisors were
+         *     listed without their capacity or architecture.
+         * @enum {string}
+         */
+        DeniedList: "hypervisor" | "hypervisor_capacity" | "hypervisor_arch" | "vm" | "image" | "network" | "volume" | "security_group";
         SyncStatus: {
             providerId: components["schemas"]["EntityId"];
             /** @enum {string} */
@@ -622,6 +650,12 @@ export interface components {
             lastObservedAt?: string;
             consecutiveFailures: number;
             lastError: string;
+            /**
+             * @description Lists refused, fully or in part, in the last successful sync. The
+             *     provider is then degraded, and resources of these kinds that were
+             *     not returned keep their last known state.
+             */
+            deniedLists: components["schemas"]["DeniedList"][];
         };
         /** @enum {string} */
         CredentialPurpose: "discovery" | "mutate" | "capi" | "cluster";

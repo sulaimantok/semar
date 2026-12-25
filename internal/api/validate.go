@@ -94,7 +94,7 @@ func (s *server) validateProvider(ctx context.Context, id string) (model.Provide
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return model.Provider{}, err
 	}
-	updated, err := st.RecordProviderValidation(ctx, p.ID, info.Fingerprint, info.APIVersions)
+	updated, err := st.RecordProviderValidation(ctx, p, info.Fingerprint, info.APIVersions)
 	if errors.Is(err, store.ErrConflict) {
 		// Lost a race with a concurrent check of the same cloud.
 		return model.Provider{}, &apiError{status: http.StatusConflict, detail: "this cloud is already registered as another provider"}

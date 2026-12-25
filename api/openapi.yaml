@@ -291,7 +291,7 @@ paths:
     patch:
       tags: [settings]
       summary: Change a mapping's provider or external scope
-      description: Ownership of resources follows on the next sync of the affected providers.
+      description: The project of saved resources changes with it, also when the provider currently refuses to list them.
       operationId: updateProjectMapping
       requestBody:
         required: true
@@ -311,7 +311,7 @@ paths:
     delete:
       tags: [settings]
       summary: Remove a mapping
-      description: Resources it assigned become unassigned (or follow another rule) on the next sync.
+      description: Resources it assigned become unassigned, or follow another rule, at once.
       operationId: deleteProjectMapping
       responses:
         "204":
@@ -397,7 +397,12 @@ paths:
           $ref: "#/components/responses/Problem"
     delete:
       tags: [settings]
-      summary: Remove a provider (soft delete; history is kept)
+      summary: Remove a provider and everything recorded about it
+      description: |
+        Permanently deletes the provider with its credentials, project
+        mappings, role bindings, resources, resource history and sync status.
+        Nothing at the cloud changes, and the audit log keeps its events. The
+        ID can be registered again and starts empty.
       operationId: deleteProvider
       responses:
         "204":
@@ -662,6 +667,7 @@ paths:
         never see aggregates outside their projects. Physical (hypervisor)
         capacity is included only for global bindings and only when no
         project filter is set. Orphaned resources are not counted.
+        `incomplete` marks totals that miss data a provider refused to share.
       operationId: getCapacity
       parameters:
         - name: providerId
@@ -858,7 +864,7 @@ components:
           format: int64
     VMCapacity:
       type: object
-      required: [total, vcpus, memoryMiB, byStatus, byArch]
+      required: [total, vcpus, memoryMiB, byStatus, byArch, incomplete]
       properties:
         total:
           type: integer
@@ -879,9 +885,17 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CountByKey"
+        incomplete:
+          type: boolean
+          description: |
+            A provider refused to list its VMs. The totals count only what is
+            known, so 0 does not mean that there are none.
     HypervisorCapacity:
       type: object
-      required: [total, vcpus, vcpusUsed, memoryMiB, memoryMiBUsed, byArch]
+      required: [total, byArch, incomplete]
+      description: |
+        The vCPU and memory fields are left out when no counted hypervisor has
+        known capacity.
       properties:
         total:
           type: integer
@@ -902,6 +916,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CountByKey"
+        incomplete:
+          type: boolean
+          description: |
+            A provider refused its hypervisors or their capacity. The totals
+            count only what is known.
     Capacity:
       type: object
       required: [vms]
@@ -910,9 +929,16 @@ components:
           $ref: "#/components/schemas/VMCapacity"
         hypervisors:
           $ref: "#/components/schemas/HypervisorCapacity"
+    DeniedList:
+      type: string
+      description: |
+        An inventory list the provider refused for lack of access rights.
+        `hypervisor_capacity` and `hypervisor_arch` mean the hypervisors were
+        listed without their capacity or architecture.
+      enum: [hypervisor, hypervisor_capacity, hypervisor_arch, vm, image, network, volume, security_group]
     SyncStatus:
       type: object
-      required: [providerId, status, lastAttemptAt, consecutiveFailures, lastError]
+      required: [providerId, status, lastAttemptAt, consecutiveFailures, lastError, deniedLists]
       properties:
         providerId:
           $ref: "#/components/schemas/EntityId"
@@ -932,6 +958,14 @@ components:
           type: integer
         lastError:
           type: string
+        deniedLists:
+          type: array
+          description: |
+            Lists refused, fully or in part, in the last successful sync. The
+            provider is then degraded, and resources of these kinds that were
+            not returned keep their last known state.
+          items:
+            $ref: "#/components/schemas/DeniedList"
     CredentialPurpose:
       type: string
       enum: [discovery, mutate, capi, cluster]

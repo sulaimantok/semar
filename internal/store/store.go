@@ -34,6 +34,13 @@ var migrationsFS embed.FS
 // Migrate applies pending migrations. A PostgreSQL session lock makes it
 // safe to run from several replicas at once.
 func Migrate(ctx context.Context, databaseURL string) error {
+	return migrate(databaseURL, func(p *goose.Provider) error {
+		_, err := p.Up(ctx)
+		return err
+	})
+}
+
+func migrate(databaseURL string, up func(*goose.Provider) error) error {
 	db, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		return fmt.Errorf("migrate: open: %w", err)
@@ -52,7 +59,7 @@ func Migrate(ctx context.Context, databaseURL string) error {
 	if err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	if _, err := p.Up(ctx); err != nil {
+	if err := up(p); err != nil {
 		return fmt.Errorf("migrate: up: %w", err)
 	}
 	return nil

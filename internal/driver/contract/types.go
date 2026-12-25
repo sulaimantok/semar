@@ -99,6 +99,12 @@ type HypervisorNode struct {
 	VCPUsUsed     int        `json:"vcpusUsed"`
 	MemoryMiB     int64      `json:"memoryMiB"`
 	MemoryMiBUsed int64      `json:"memoryMiBUsed"`
+	// CapacityUnknown is set when the credential may not read the capacity;
+	// the four numbers above then mean nothing.
+	CapacityUnknown bool `json:"capacityUnknown,omitempty"`
+	// ArchRefused is set when the credential may not read a source that takes
+	// precedence over Arch, which is then a guess or ArchUnknown.
+	ArchRefused bool `json:"archRefused,omitempty"`
 }
 
 // VMStatus is the normalized power/lifecycle state of a VM.
@@ -128,6 +134,8 @@ type VirtualMachine struct {
 	Name       string   `json:"name"`
 	Status     VMStatus `json:"status"`
 	Arch       Arch     `json:"arch"`
+	// ArchRefused has the meaning of HypervisorNode.ArchRefused.
+	ArchRefused bool `json:"archRefused,omitempty"`
 	// HypervisorID references HypervisorNode.ExternalID; empty if unknown
 	// (e.g. not visible to the discovery credential).
 	HypervisorID string `json:"hypervisorId,omitempty"`
@@ -144,9 +152,11 @@ type VirtualMachine struct {
 
 // MachineImage is a Glance image or PVE template.
 type MachineImage struct {
-	ExternalID    string `json:"externalId"`
-	Name          string `json:"name"`
-	Arch          Arch   `json:"arch"`
+	ExternalID string `json:"externalId"`
+	Name       string `json:"name"`
+	Arch       Arch   `json:"arch"`
+	// ArchRefused has the meaning of HypervisorNode.ArchRefused.
+	ArchRefused   bool   `json:"archRefused,omitempty"`
 	ExternalScope string `json:"externalScope,omitempty"`
 }
 

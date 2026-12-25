@@ -5,7 +5,7 @@ This is the plan as it stands, without dates. The order and contents can change.
 ## Where things stand
 
 - **Works:** everything on the built-in Fake provider, and inventory, capacity, and VNC consoles on one real OpenStack lab, using a credential with admin-level rights.
-- **Built, not confirmed on real systems:** Proxmox VE, OpenStack serial consoles, power actions, and OIDC sign-in.
+- **Built, not confirmed on real systems:** Proxmox VE, OpenStack with less than admin rights, OpenStack serial consoles, power actions, and OIDC sign-in.
 - **Not built:** everything from v0.2.5 on.
 
 ## v0.1.0: inventory and consoles
@@ -13,7 +13,8 @@ This is the plan as it stands, without dates. The order and contents can change.
 The features are built. What is left is checking them:
 
 - [ ] VM counts in SEMAR match the cloud's own on an OpenStack and a Proxmox VE lab
-- [ ] OpenStack syncs with a custom read-only role instead of admin-level rights
+- [x] One refused list no longer stops the rest of a sync, tested against mock APIs
+- [ ] OpenStack syncs with `reader`, and with a custom read-only role, instead of admin-level rights
 - [ ] VNC and serial consoles open on both, and no provider URL or ticket reaches the browser
 - [ ] The shared read-only driver tests pass on both labs
 

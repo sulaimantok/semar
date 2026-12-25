@@ -352,7 +352,8 @@ func (d *Driver) call(ctx context.Context, service, path, microversion string, o
 	return d.send(ctx, http.MethodGet, service, path, microversion, nil, out)
 }
 
-// send is call with a method and an optional JSON body.
+// send is call with a method and an optional JSON body. Only a refusal by the
+// service itself is contract.ErrAccessDenied, not a refused login.
 func (d *Driver) send(ctx context.Context, method, service, path, microversion string, body, out any) error {
 	for attempt := 0; ; attempt++ {
 		t, err := d.currentToken(ctx, attempt > 0)
@@ -372,6 +373,9 @@ func (d *Driver) send(ctx context.Context, method, service, path, microversion s
 		var se *httpx.StatusError
 		if attempt == 0 && errors.As(err, &se) && se.Status == http.StatusUnauthorized {
 			continue
+		}
+		if errors.Is(err, contract.ErrUnauthorized) {
+			return contract.AccessDenied(err)
 		}
 		return err
 	}
@@ -447,10 +451,6 @@ func (d *Driver) discoverVersions(ctx context.Context) (*apiVersions, error) {
 	if cached != nil {
 		return cached, nil
 	}
-	t, err := d.currentToken(ctx, false)
-	if err != nil {
-		return nil, err
-	}
 	v := &apiVersions{raw: map[string]string{}}
 
 	// Nova answers its versioned endpoint (…/v2.1) with {"version": …}.
@@ -459,9 +459,7 @@ func (d *Driver) discoverVersions(ctx context.Context) (*apiVersions, error) {
 			Version string `json:"version"`
 		} `json:"version"`
 	}
-	h := d.reqHeader(ctx)
-	h.Set("X-Auth-Token", t.value)
-	if _, err := httpx.Do(ctx, d.cfg.HTTPClient, httpx.Request{Method: http.MethodGet, URL: t.endpoints["compute"], Header: h}, &compute); err != nil {
+	if err := d.call(ctx, "compute", "", "", &compute); err != nil {
 		return nil, fmt.Errorf("compute versions: %w", err)
 	}
 	cv, ok := parseVersion(compute.Version.Version)
@@ -474,6 +472,12 @@ func (d *Driver) discoverVersions(ctx context.Context) (*apiVersions, error) {
 	v.compute = cv
 	v.raw["compute"] = cv.String()
 
+	t, err := d.currentToken(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	h := d.reqHeader(ctx)
+	h.Set("X-Auth-Token", t.value)
 	if base, ok := t.endpoints["placement"]; ok {
 		var placement struct {
 			Versions []struct {
