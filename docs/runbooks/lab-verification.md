@@ -20,7 +20,7 @@ Never pass tokens, passwords, or secrets as CLI flags (`semar-labcheck` rejects 
 
 The JSON schemas match `PUT /api/v1/providers/{id}/credentials`:
 
-Both OpenStack credentials need more than the `reader` role, even with `all_projects` set to `"false"`. `openstack.nova_placement` lists hypervisors and reads Placement, and a sync fails as a whole without that access. Use a read-only role with policy overrides, or `admin` on a dedicated project. See [OpenStack roles](../providers.md#openstack-roles).
+Both OpenStack credentials need more than the `reader` role, even with `all_projects` set to `"false"`. `openstack.nova_placement` lists hypervisors and reads Placement, and a sync fails as a whole without that access. Use a custom read-only role with policy overrides together with `reader`, or `admin` on a dedicated project. See [OpenStack roles](../providers.md#openstack-roles).
 
 OpenStack application credential (`os-appcred.json`):
 

@@ -5,7 +5,7 @@ SEMAR always has local accounts. [OIDC sign-in](../authentication.md#oidc-sign-i
 ## Keep a break-glass account
 
 - The `admin` account created by `SEMAR_BOOTSTRAP_ADMIN_PASSWORD` is the break-glass account. Remove the variable after the first start.
-- Store its password in your secret store with dual control; do not use it for daily work. Create named accounts for people.
+- Store its password in your secret store with dual control; do not use it for daily work. Give people their own accounts through [OIDC sign-in](../authentication.md#oidc-sign-in); there is no UI or API to create local accounts yet.
 - Review the audit log for its use: every login, logout and change records the actor.
 
 ## Locked out (lost password, disabled account)

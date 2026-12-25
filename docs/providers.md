@@ -26,7 +26,7 @@ The `reader` role is not enough, even with `all_projects` set to `"false"`. Ever
 
 Use one of these, always scoped to a project:
 
-- **A custom read-only role**, for example `semar-discovery`, with policy overrides in Nova and Placement for those calls. With `all_projects` set to `"true"`, Nova and Cinder must also let it list every project. Without overrides in Neutron and Glance, it sees only its own project's networks, security groups, and images, plus shared and public ones. This setup has not been tried on a real cloud yet.
+- **A custom read-only role together with `reader`.** `reader` covers the VMs, volumes, networks, security groups, and images of its own project. The custom role, for example `semar-discovery`, adds hypervisors and capacity through policy overrides in Nova and Placement. The custom role alone is not enough, because Nova asks for `reader` to list VMs by default. An application credential must include both roles. With `all_projects` set to `"true"`, Nova and Cinder must also let it list every project. Without overrides in Neutron and Glance, networks, security groups, and images stay limited to its own project, plus shared and public ones. This setup has not been tried on a real cloud yet.
 - **The `admin` role** on a dedicated project, if you cannot change policies. In OpenStack this role can usually change the whole cloud, so treat the credential with that in mind. SEMAR uses it to read, and also for consoles and power actions when the VM's scope has no `mutate` credential.
 
 The one real lab sync used an application credential with admin-level rights and saw the VMs of a single project. Password sign-in and `all_projects` set to `"true"` have been tested only against a mock API.
