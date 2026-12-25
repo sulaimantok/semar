@@ -1,6 +1,6 @@
 # Contributing to SEMAR
 
-Bug reports and pull requests are welcome. For a large change, open an issue first so we can agree on the approach.
+Bug reports and pull requests are welcome. For a large change, open an issue first so we can agree on the approach. Report security problems privately, as described in the [Security Policy](../SECURITY.md), not in an issue.
 
 Contributions are accepted under the [Apache License, Version 2.0](../LICENSE).
 

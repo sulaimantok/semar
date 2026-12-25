@@ -13,6 +13,7 @@
 ## Work on it
 
 - [Contribution Guide](CONTRIBUTING.md)
+- [Security Policy](../SECURITY.md): how to report a vulnerability
 - [Repository Structure](repository-structure.md)
 - [Web UI](../web/README.md) and its [design rules](../DESIGN.md)
 - [Roadmap](ROADMAP.md)

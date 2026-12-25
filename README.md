@@ -211,7 +211,8 @@ a provider. Reports from people running Proxmox VE are especially useful right
 now, because SEMAR has not been tried on a real one.
 
 Never put `.env` files, credentials, or real cloud addresses in an issue or a
-commit.
+commit. Report security problems privately, as described in the
+[Security Policy](SECURITY.md), not in an issue.
 
 ## License
 
