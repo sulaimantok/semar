@@ -35,7 +35,7 @@ Removing the old key too early makes old histories unreadable; it never affects 
 
 Rotate at the provider first, then in SEMAR, so there is never a moment without a valid credential:
 
-1. Create the new credential at the provider (a new OpenStack application credential, or a new Proxmox API token with the same role; see the README's *Provider credentials*).
+1. Create the new credential at the provider (a new OpenStack application credential, or a new Proxmox API token with the same role; see [Credentials](../providers.md#credentials)).
 2. Store it in SEMAR with the same purpose and scope (**Settings → Providers → provider → Store or replace a credential**, or `PUT /api/v1/providers/{id}/credentials`). Storing with the same purpose and scope replaces the old one; the worker picks it up on the next sync.
 3. Run **Check connection** and wait for one healthy sync.
 4. Revoke the old credential at the provider.
