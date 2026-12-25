@@ -80,8 +80,12 @@ func serveAPI(t *testing.T, routes map[string]string, refused map[string]int) st
 }
 
 func openStackDriver(t *testing.T, refused map[string]int) contract.CloudDriver {
+	return openStackCloud(t, openStackAPI, refused)
+}
+
+func openStackCloud(t *testing.T, routes map[string]string, refused map[string]int) contract.CloudDriver {
 	t.Helper()
-	d, err := openstack.New(openstack.Config{AuthURL: serveAPI(t, openStackAPI, refused) + "/identity/v3", Region: "R1",
+	d, err := openstack.New(openstack.Config{AuthURL: serveAPI(t, routes, refused) + "/identity/v3", Region: "R1",
 		ApplicationCredentialID: "id", ApplicationCredentialSecret: "secret"})
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +94,12 @@ func openStackDriver(t *testing.T, refused map[string]int) contract.CloudDriver 
 }
 
 func proxmoxDriver(t *testing.T, refused map[string]int) contract.CloudDriver {
+	return proxmoxCloud(t, proxmoxAPI, refused)
+}
+
+func proxmoxCloud(t *testing.T, routes map[string]string, refused map[string]int) contract.CloudDriver {
 	t.Helper()
-	cfg := proxmox.Config{Endpoints: []string{serveAPI(t, proxmoxAPI, refused)}, TokenID: "semar@pve!d", TokenSecret: "secret"} //nolint:gosec // G101: test fixture
+	cfg := proxmox.Config{Endpoints: []string{serveAPI(t, routes, refused)}, TokenID: "semar@pve!d", TokenSecret: "secret"} //nolint:gosec // G101: test fixture
 	d, err := proxmox.New(cfg)
 	if err != nil {
 		t.Fatal(err)

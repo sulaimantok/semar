@@ -79,6 +79,9 @@ type Options struct {
 	// Defaults: 15 minutes and 4 hours.
 	ConsoleIdleTimeout time.Duration
 	ConsoleMaxDuration time.Duration
+	// ConsoleRecheckEvery is how often an open console checks that its user
+	// may still use the VM. Default: a minute.
+	ConsoleRecheckEvery time.Duration
 	// ConsolesPerUser and ConsolesTotal bound open consoles per user and
 	// per process. Defaults: 5 and 200.
 	ConsolesPerUser int
@@ -133,6 +136,9 @@ func NewHandler(opts Options) http.Handler {
 	}
 	if opts.ConsoleMaxDuration <= 0 {
 		opts.ConsoleMaxDuration = 4 * time.Hour
+	}
+	if opts.ConsoleRecheckEvery <= 0 {
+		opts.ConsoleRecheckEvery = time.Minute
 	}
 	if opts.ConsolesPerUser <= 0 {
 		opts.ConsolesPerUser = 5

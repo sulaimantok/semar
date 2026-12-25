@@ -153,7 +153,7 @@ function MappingRow({
       )}
       {isAdmin && mode === "confirm" && (
         <span className={styles.rowActions}>
-          <span className={styles.muted}>Resources it assigned become unassigned on the next sync.</span>
+          <span className={styles.muted}>Resources it assigned become unassigned right away.</span>
           <button type="button" className={styles.danger} disabled={remove.isPending} onClick={() => remove.mutate(m.id)}>
             Confirm remove
           </button>

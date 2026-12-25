@@ -28,9 +28,9 @@ type consoleAPI struct {
 	vmID string
 }
 
-func newConsoleAPI(t *testing.T) *consoleAPI {
+func newConsoleAPI(t *testing.T, tweak ...func(*Options)) *consoleAPI {
 	t.Helper()
-	a := newSettingsAPI(t)
+	a := newSettingsAPI(t, tweak...)
 	a.expect(a.call("POST", "/api/v1/providers", `{"id":"fake-c","type":"fake","name":"Fake","endpoints":["https://fake.example.com"]}`), http.StatusCreated, nil)
 	a.expect(a.call("POST", "/api/v1/projects", `{"id":"payment","name":"Payment"}`), http.StatusCreated, nil)
 	ctx := context.Background()
@@ -45,7 +45,8 @@ func newConsoleAPI(t *testing.T) *consoleAPI {
 	snap := store.Snapshot{ProviderID: "fake-c", ObservedAt: time.Now()}
 	for _, vm := range vms {
 		snap.Resources = append(snap.Resources, store.ObservedResource{Kind: store.KindVM, ExternalID: vm.ExternalID, Name: vm.Name,
-			ExternalScope: vm.ExternalScope, Arch: string(vm.Arch), Status: string(vm.Status)})
+			ExternalScope: vm.ExternalScope, Arch: string(vm.Arch), Status: string(vm.Status),
+			Spec: map[string]any{"tags": vm.Tags}})
 	}
 	if _, err := a.st.ApplySnapshot(ctx, snap, 3); err != nil {
 		t.Fatal(err)

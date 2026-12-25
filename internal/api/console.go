@@ -265,7 +265,7 @@ func (s *server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	sess := &console.Session{
 		Browser: c, Target: tgt,
 		IdleTimeout: s.opts.ConsoleIdleTimeout, MaxDuration: s.opts.ConsoleMaxDuration,
-		RecheckEvery: time.Minute,
+		RecheckEvery: s.opts.ConsoleRecheckEvery,
 		Check: func(ctx context.Context) error {
 			fresh, err := s.opts.Auth.PrincipalForSession(ctx, sessionHash)
 			if err != nil {

@@ -24,6 +24,7 @@ const healthDot: Record<string, string> = {
 const deniedListLabel: Record<IDeniedList, string> = {
   hypervisor: "hypervisors",
   hypervisor_capacity: "hypervisor capacity",
+  hypervisor_arch: "CPU architecture",
   vm: "VMs",
   image: "images",
   network: "networks",

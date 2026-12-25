@@ -1,9 +1,14 @@
 package store
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Mapping rule prefixes. A project mapping's external scope is matched
@@ -76,6 +81,48 @@ func (o ownership) projectOf(r ObservedResource) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// reassignProjects gives a provider's stored resources the project its mappings
+// now yield. Access depends on it, so it does not wait for the next listing.
+func reassignProjects(ctx context.Context, tx pgx.Tx, providerID string, owners ownership) error {
+	rows, err := tx.Query(ctx, `
+		SELECT kind, external_id, name, external_scope, project_id, arch, status, spec
+		FROM resources WHERE provider_id = $1 FOR UPDATE`, providerID)
+	if err != nil {
+		return mapErr(err)
+	}
+	batch := &pgx.Batch{}
+	var r ObservedResource
+	var stored *string
+	var spec []byte
+	_, err = pgx.ForEachRow(rows, []any{&r.Kind, &r.ExternalID, &r.Name, &r.ExternalScope, &stored, &r.Arch, &r.Status, &spec}, func() error {
+		r.Spec = nil
+		if err := json.Unmarshal(spec, &r.Spec); err != nil {
+			return fmt.Errorf("stored spec of %s %s: %w", r.Kind, r.ExternalID, err)
+		}
+		var project *string
+		if p, ok := owners.projectOf(r); ok {
+			project = &p
+		}
+		if (project == nil) == (stored == nil) && (project == nil || *project == *stored) {
+			return nil
+		}
+		specJSON, hash, err := resourceHash(r.Name, r.ExternalScope, project, r.Arch, r.Status, r.Spec)
+		if err != nil {
+			return err
+		}
+		batch.Queue(`UPDATE resources SET project_id = $4, spec_hash = $5 WHERE provider_id = $1 AND kind = $2 AND external_id = $3`,
+			providerID, string(r.Kind), r.ExternalID, project, hash)
+		batch.Queue(`
+			INSERT INTO resource_changes (provider_id, kind, external_id, change, observed_at, project_id, spec)
+			VALUES ($1, $2, $3, 'updated', now(), $4, $5)`, providerID, string(r.Kind), r.ExternalID, project, specJSON)
+		return nil
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	return mapErr(tx.SendBatch(ctx, batch).Close())
 }
 
 // literals counts the characters of a pattern that are not wildcards.

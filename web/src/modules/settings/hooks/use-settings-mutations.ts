@@ -55,13 +55,13 @@ export function useCreateMapping(projectId: string) {
     mutationFn: (body: IProjectMappingCreate) => createMapping(projectId, body),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: settingsKeys.mappings(projectId) });
-      // Ownership is re-derived on the next sync; refresh inventory views.
+      // The API has re-derived ownership; refresh inventory views.
       await qc.invalidateQueries({ queryKey: computeKeys.all });
     },
   });
 }
 
-/** Mapping changes re-derive ownership on the next sync. */
+/** Mapping changes also re-derive the ownership shown in inventory views. */
 function useInvalidateMappings(projectId: string) {
   const qc = useQueryClient();
   return async () => {

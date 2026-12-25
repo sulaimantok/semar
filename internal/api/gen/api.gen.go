@@ -63,6 +63,7 @@ func (e CredentialPurpose) Valid() bool {
 // Defines values for DeniedList.
 const (
 	DeniedListHypervisor         DeniedList = "hypervisor"
+	DeniedListHypervisorArch     DeniedList = "hypervisor_arch"
 	DeniedListHypervisorCapacity DeniedList = "hypervisor_capacity"
 	DeniedListImage              DeniedList = "image"
 	DeniedListNetwork            DeniedList = "network"
@@ -75,6 +76,8 @@ const (
 func (e DeniedList) Valid() bool {
 	switch e {
 	case DeniedListHypervisor:
+		return true
+	case DeniedListHypervisorArch:
 		return true
 	case DeniedListHypervisorCapacity:
 		return true
@@ -353,7 +356,8 @@ type CredentialPut struct {
 }
 
 // DeniedList An inventory list the provider refused for lack of access rights.
-// `hypervisor_capacity` means the hypervisors were listed without it.
+// `hypervisor_capacity` and `hypervisor_arch` mean the hypervisors were
+// listed without their capacity or architecture.
 type DeniedList string
 
 // EntityId Examples: os-jkt

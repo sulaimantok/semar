@@ -231,14 +231,14 @@ export interface paths {
         post?: never;
         /**
          * Remove a mapping
-         * @description Resources it assigned become unassigned (or follow another rule) on the next sync.
+         * @description Resources it assigned become unassigned, or follow another rule, at once.
          */
         delete: operations["deleteProjectMapping"];
         options?: never;
         head?: never;
         /**
          * Change a mapping's provider or external scope
-         * @description Ownership of resources follows on the next sync of the affected providers.
+         * @description The project of saved resources changes with it, also when the provider currently refuses to list them.
          */
         patch: operations["updateProjectMapping"];
         trace?: never;
@@ -633,10 +633,11 @@ export interface components {
         };
         /**
          * @description An inventory list the provider refused for lack of access rights.
-         *     `hypervisor_capacity` means the hypervisors were listed without it.
+         *     `hypervisor_capacity` and `hypervisor_arch` mean the hypervisors were
+         *     listed without their capacity or architecture.
          * @enum {string}
          */
-        DeniedList: "hypervisor" | "hypervisor_capacity" | "vm" | "image" | "network" | "volume" | "security_group";
+        DeniedList: "hypervisor" | "hypervisor_capacity" | "hypervisor_arch" | "vm" | "image" | "network" | "volume" | "security_group";
         SyncStatus: {
             providerId: components["schemas"]["EntityId"];
             /** @enum {string} */

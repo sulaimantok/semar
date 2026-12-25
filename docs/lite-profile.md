@@ -53,7 +53,7 @@ Use the built UI for VNC consoles. In the development server they disconnect at 
 
 1. Register a Fake provider as in the quick start.
 2. Add a project under **Settings**, **Projects**, and map it to the scope `proj-a` of that provider.
-3. After the next sync, VMs in `proj-a` belong to the project. Pick it in the **Project** filter at the top to see only those.
+3. VMs in `proj-a` now belong to the project. If the provider has not synced yet, wait for its first sync. Pick it in the **Project** filter at the top to see only those.
 
 ## Common problems
 

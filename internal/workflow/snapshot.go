@@ -76,14 +76,10 @@ func collect(ctx context.Context, d contract.CloudDriver) (inventory, error) {
 	if slices.ContainsFunc(inv.hypervisors, func(h contract.HypervisorNode) bool { return h.CapacityUnknown }) {
 		inv.denied = append(inv.denied, store.DeniedHypervisorCapacity)
 	}
+	if slices.ContainsFunc(inv.hypervisors, func(h contract.HypervisorNode) bool { return h.ArchRefused }) {
+		inv.denied = append(inv.denied, store.DeniedHypervisorArch)
+	}
 	return inv, nil
-}
-
-// refused reports whether any of these lists was refused.
-func (inv inventory) refused(kinds ...store.ResourceKind) bool {
-	return slices.ContainsFunc(kinds, func(k store.ResourceKind) bool {
-		return slices.Contains(inv.denied, store.DeniedList(k))
-	})
 }
 
 // snapshot converts the driver model into store resources.
@@ -93,18 +89,15 @@ func (inv inventory) snapshot(providerID string, observedAt time.Time) store.Sna
 	for _, h := range inv.hypervisors {
 		r := store.ObservedResource{
 			Kind: store.KindHypervisor, ExternalID: h.ExternalID, Name: h.Name, Arch: string(h.Arch), Status: string(h.Status),
-			Spec: map[string]any{"vcpus": h.VCPUs, "vcpusUsed": h.VCPUsUsed, "memoryMiB": h.MemoryMiB, "memoryMiBUsed": h.MemoryMiBUsed},
+			UnknownArch: h.ArchRefused,
+			Spec:        map[string]any{"vcpus": h.VCPUs, "vcpusUsed": h.VCPUsUsed, "memoryMiB": h.MemoryMiB, "memoryMiBUsed": h.MemoryMiBUsed},
 		}
 		if h.CapacityUnknown {
 			r.Spec, r.UnknownSpec = map[string]any{}, []string{"vcpus", "vcpusUsed", "memoryMiB", "memoryMiBUsed"}
-			// Placement also reports the architecture.
-			r.UnknownArch = h.Arch == contract.ArchUnknown
 		}
 		rs = append(rs, r)
 	}
-	noHosts := inv.refused(store.KindHypervisor)
-	// Drivers derive a VM's architecture from these lists.
-	noArch := inv.refused(store.KindHypervisor, store.KindImage, store.KindVolume)
+	noHosts := slices.Contains(inv.denied, store.DeniedList(store.KindHypervisor))
 	for _, v := range inv.vms {
 		spec := map[string]any{"vcpus": v.VCPUs, "memoryMiB": v.MemoryMiB}
 		if v.HypervisorID != "" {
@@ -122,7 +115,7 @@ func (inv inventory) snapshot(providerID string, observedAt time.Time) store.Sna
 		r := store.ObservedResource{
 			Kind: store.KindVM, ExternalID: v.ExternalID, Name: v.Name, ExternalScope: v.ExternalScope,
 			Arch: string(v.Arch), Status: string(v.Status), Spec: spec,
-			UnknownArch: noArch && v.Arch == contract.ArchUnknown,
+			UnknownArch: v.ArchRefused,
 		}
 		if noHosts && v.HypervisorID == "" {
 			r.UnknownSpec = []string{"hypervisorId"}
@@ -132,7 +125,7 @@ func (inv inventory) snapshot(providerID string, observedAt time.Time) store.Sna
 	for _, img := range inv.images {
 		rs = append(rs, store.ObservedResource{
 			Kind: store.KindImage, ExternalID: img.ExternalID, Name: img.Name, ExternalScope: img.ExternalScope,
-			Arch: string(img.Arch), Spec: map[string]any{},
+			Arch: string(img.Arch), UnknownArch: img.ArchRefused, Spec: map[string]any{},
 		})
 	}
 	for _, n := range inv.networks {

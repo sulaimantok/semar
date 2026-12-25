@@ -39,7 +39,7 @@ Self-signed Proxmox clusters are trusted by pinning the certificate's SHA-256 fi
 
 ## Inventory sync
 
-<img src="diagrams/inventory-sync.svg" alt="Inventory sync: a Temporal schedule per provider starts semar-worker, every 60 seconds by default. If the provider was removed, the run is skipped. The worker opens the credential and lists hosts, VMs, images, networks, volumes, and security groups. If a credential is missing or a list fails, nothing is changed, the reason is recorded, and temporary errors are retried. A list refused for lack of access rights does not count as failed. A result older than the last sync is discarded. Otherwise one transaction works out the project, saves rows and changes, marks resources missing three times as orphaned, and leaves refused lists as they were. The API and web UI read these rows, never the provider.">
+<img src="diagrams/inventory-sync.svg" alt="Inventory sync: a Temporal schedule per provider starts semar-worker, every 60 seconds by default. If the provider was removed, the run is skipped. The worker opens the credential and lists hosts, VMs, images, networks, volumes, and security groups. If a credential is missing or a list fails, nothing is changed, the reason is recorded, and temporary errors are retried. A list refused for lack of access rights does not count as failed. A result older than the last sync is discarded. Otherwise one transaction works out the project, saves rows and changes, marks resources missing three times as orphaned, and keeps the last known state of refused lists. The API and web UI read these rows, never the provider.">
 
 A worker serves the sites in `SEMAR_SITE_ID`, normally one per site. The Lite profile and small labs can list several, such as `default,lab`. Providers without a site belong to `default`. A provider in a site that no worker serves is never synced.
 
@@ -47,10 +47,12 @@ Every `SEMAR_SCHEDULE_RECONCILE_INTERVAL` the worker creates a schedule for each
 
 - snapshots older than the last applied one are discarded;
 - resources leased by an in-flight operation are left untouched;
-- project ownership is re-derived from project mappings: the provider scope (OpenStack project ID, `pool:<name>`) first, then VM rules `tag:<tag>` and `name:<pattern>` (most specific first);
+- project ownership is worked out from the project mappings: the provider scope (OpenStack project ID, `pool:<name>`) first, then VM rules `tag:<tag>` and `name:<pattern>` (most specific first);
 - a resource missing for `SEMAR_ORPHAN_AFTER` consecutive syncs is marked orphaned (never deleted) and restored if it reappears;
 - resources of a refused list are not counted as missing;
 - every create, change, orphaning and restore is appended to `resource_changes`.
+
+Changing or removing a mapping does not wait for a sync. Saved resources get their new project in the same transaction, including orphaned ones and those of a refused list, and the change is added to their history. Lists, consoles, and power actions follow at once. A console that is already open closes within a minute if the user no longer has access.
 
 After a failed sync a provider is `degraded`. After three failures in a row it is `unreachable`.
 
@@ -59,11 +61,12 @@ After a failed sync a provider is `degraded`. After three failures in a row it i
 When the login works but the cloud refuses a single list (HTTP 403, or 401 with a fresh token), SEMAR saves the other lists and sets the provider to `degraded`. The provider's page and `deniedLists` in its sync status name what was refused. The cloud's own error text goes only to the worker log.
 
 - Resources of a refused list keep their last known state. Their data age keeps growing, and they are not marked orphaned or added to the history.
-- If Placement refuses, hypervisors are still listed, without capacity unless an earlier sync saved it.
+- If only the capacity or the CPU architecture is refused, hypervisors are still listed. Their last known values stay, or show as unknown if there are none. In OpenStack both come from Placement. In Proxmox VE a token without `Sys.Audit` gets neither.
+- A VM or image keeps its last known architecture while a source for it is refused. The first sync of a new VM may use the host's architecture instead of the image's, and a later sync corrects it.
 - Capacity totals are marked incomplete. A number SEMAR never knew is shown as unknown, not as 0.
 - A refused login, or a cloud that refuses every list, still fails the sync. Timeouts and server errors are still retried.
 
-Proxmox VE usually leaves out what a token may not see instead of refusing it. SEMAR cannot tell that apart from a resource that is gone, so give the token `PVEAuditor` on `/`.
+Apart from hypervisor details, Proxmox VE usually leaves out what a token may not see instead of refusing it. SEMAR cannot tell that apart from a resource that is gone, so give the token `PVEAuditor` on `/`.
 
 `GET /api/v1/resources` and the web UI read these saved rows, never the provider. [Visibility](authentication.md#visibility) explains who sees what.
 
@@ -86,7 +89,7 @@ The token is tied to the user, the sign-in session, and the VM. For Proxmox VE, 
 
 A read-only discovery credential cannot open consoles, so store a `mutate` credential for the scope as well.
 
-Sessions close after `SEMAR_CONSOLE_IDLE_TIMEOUT` without traffic, after `SEMAR_CONSOLE_MAX_DURATION`, or within a minute of signing out or losing the role. Each user may have 5 consoles open at a time. Fake providers show a generated test screen and a terminal that repeats what you type.
+Sessions close after `SEMAR_CONSOLE_IDLE_TIMEOUT` without traffic, after `SEMAR_CONSOLE_MAX_DURATION`, or within a minute of signing out or losing access to the VM. Each user may have 5 consoles open at a time. Fake providers show a generated test screen and a terminal that repeats what you type.
 
 <img src="images/console.png" alt="VNC console page connected to a Fake VM, showing color bars as a test screen" width="840">
 

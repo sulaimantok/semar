@@ -46,18 +46,20 @@ type ObservedResource struct {
 	Status        string
 	Spec          map[string]any
 	// UnknownArch and UnknownSpec name attributes the provider did not reveal
-	// this time; their last stored value is kept, if any.
+	// this time; their last known value is kept, if any.
 	UnknownArch bool
 	UnknownSpec []string
 }
 
 // DeniedList names an inventory list a provider refused for lack of access
-// rights: a ResourceKind or DeniedHypervisorCapacity.
+// rights: a ResourceKind or one of the constants below.
 type DeniedList string
 
-// DeniedHypervisorCapacity means the hypervisors were listed without their
-// capacity.
-const DeniedHypervisorCapacity DeniedList = "hypervisor_capacity"
+// The hypervisors were listed without their capacity or architecture.
+const (
+	DeniedHypervisorCapacity DeniedList = "hypervisor_capacity"
+	DeniedHypervisorArch     DeniedList = "hypervisor_arch"
+)
 
 // Snapshot is the inventory of one provider at ObservedAt. Resources missing
 // from it count as missed by this sync, unless their kind is in Denied.
@@ -108,7 +110,7 @@ type existingResource struct {
 // taken from old.
 func (old existingResource) fillUnknown(r ObservedResource) (string, map[string]any, error) {
 	arch, spec := r.Arch, r.Spec
-	if r.UnknownArch && old.arch != "" {
+	if r.UnknownArch && old.arch != "" && old.arch != "unknown" {
 		arch = old.arch
 	}
 	if len(r.UnknownSpec) == 0 || len(old.spec) == 0 {
@@ -136,7 +138,8 @@ func (old existingResource) fillUnknown(r ObservedResource) (string, map[string]
 //   - a kind in snap.Denied has no missed resources, and the provider becomes
 //     degraded instead of healthy;
 //   - project ownership is re-derived from project_mappings (exact scope,
-//     then tag and name rules, see ownership);
+//     then tag and name rules, see ownership), also of stored resources that
+//     are not in the snapshot or leased;
 //   - a resource is orphaned only after orphanAfter consecutive misses and is
 //     never deleted, so history stays intact;
 //   - every create, change, orphaning and restore is appended to
@@ -168,15 +171,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap Snapshot, orphanAfter in
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('semar.sync.' || $1))`, snap.ProviderID); err != nil {
-		return res, mapErr(err)
-	}
-	// The row lock makes a concurrent DeleteProvider wait for this
-	// transaction, so it also deletes what is written here.
-	var createdAt time.Time
-	if err := tx.QueryRow(ctx,
-		`SELECT created_at FROM providers WHERE id = $1 AND deleted_at IS NULL FOR KEY SHARE`, snap.ProviderID).Scan(&createdAt); err != nil {
-		return res, mapErr(err)
+	createdAt, err := lockProvider(ctx, tx, snap.ProviderID)
+	if err != nil {
+		return res, err
 	}
 	if !snap.ProviderCreatedAt.IsZero() && !snap.ProviderCreatedAt.Equal(createdAt) {
 		return res, ErrNotFound
@@ -195,6 +192,9 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap Snapshot, orphanAfter in
 		return res, err
 	}
 	owners := newOwnership(scopes)
+	if err := reassignProjects(ctx, tx, snap.ProviderID, owners); err != nil {
+		return res, err
+	}
 	existing, err := lockExisting(ctx, tx, snap.ProviderID, len(snap.Denied) > 0)
 	if err != nil {
 		return res, err
@@ -297,6 +297,16 @@ func (s *Store) ApplySnapshot(ctx context.Context, snap Snapshot, orphanAfter in
 		return SyncResult{}, mapErr(err)
 	}
 	return res, mapErr(tx.Commit(ctx))
+}
+
+// lockProvider serialises writes to a provider's inventory until tx ends. The
+// row lock makes a concurrent DeleteProvider wait, so it also deletes them.
+func lockProvider(ctx context.Context, tx pgx.Tx, id string) (createdAt time.Time, err error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('semar.sync.' || $1))`, id); err != nil {
+		return createdAt, mapErr(err)
+	}
+	err = tx.QueryRow(ctx, `SELECT created_at FROM providers WHERE id = $1 AND deleted_at IS NULL FOR KEY SHARE`, id).Scan(&createdAt)
+	return createdAt, mapErr(err)
 }
 
 func scopeProjects(ctx context.Context, tx pgx.Tx, providerID string) (map[string]string, error) {

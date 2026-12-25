@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -223,15 +224,18 @@ type inventory struct {
 	vms   []resource
 	tmpls []resource
 	arch  map[string]contract.Arch
+	// refused holds the nodes whose status the token may not read.
+	refused map[string]bool
 }
 
 // inventory reads the cluster's resources and each online node's arch.
+// Without Sys.Audit, PVE lists nodes without capacity and refuses their status.
 func (d *Driver) inventory(ctx context.Context) (inventory, error) {
 	var rs []resource
 	if err := d.get(ctx, "/cluster/resources", &rs); err != nil {
 		return inventory{}, err
 	}
-	inv := inventory{arch: map[string]contract.Arch{}}
+	inv := inventory{arch: map[string]contract.Arch{}, refused: map[string]bool{}}
 	for _, r := range rs {
 		switch {
 		case r.Type == "node":
@@ -256,9 +260,16 @@ func (d *Driver) inventory(ctx context.Context) (inventory, error) {
 			if ctx.Err() != nil {
 				return inventory{}, ctx.Err()
 			}
+			inv.refused[n.Node] = errors.Is(err, contract.ErrAccessDenied)
 			continue // arch stays unknown; inventory is still complete
 		}
 		inv.arch[n.Node] = contract.NormalizeArch(st.CurrentKernel.Machine)
+	}
+	// Nodes that are not online are not asked; assume the same rights there.
+	if slices.Contains(slices.Collect(maps.Values(inv.refused)), true) {
+		for _, n := range inv.nodes {
+			inv.refused[n.Node] = inv.refused[n.Node] || n.Status != "online"
+		}
 	}
 	return inv, nil
 }
@@ -294,6 +305,8 @@ func (d *Driver) ListHypervisors(ctx context.Context) ([]contract.HypervisorNode
 			ExternalID: n.Node, Name: n.Node, Arch: inv.arch[n.Node], Status: status,
 			VCPUs: int(n.MaxCPU), VCPUsUsed: used[n.Node].cpu,
 			MemoryMiB: n.MaxMem / mib, MemoryMiBUsed: used[n.Node].mem,
+			ArchRefused:     inv.refused[n.Node],
+			CapacityUnknown: inv.refused[n.Node] && (n.MaxCPU == 0 || n.MaxMem == 0),
 		}
 	}
 	return out, nil
@@ -344,7 +357,7 @@ func (d *Driver) ListVMs(ctx context.Context) ([]contract.VirtualMachine, error)
 	out := make([]contract.VirtualMachine, len(inv.vms))
 	for i, r := range inv.vms {
 		out[i] = contract.VirtualMachine{
-			ExternalID: strconv.Itoa(r.VMID), Name: r.Name, Status: vmStatus(r), Arch: inv.arch[r.Node],
+			ExternalID: strconv.Itoa(r.VMID), Name: r.Name, Status: vmStatus(r), Arch: inv.arch[r.Node], ArchRefused: inv.refused[r.Node],
 			HypervisorID: r.Node, ExternalScope: scope(r.Pool),
 			VCPUs: int(r.MaxCPU), MemoryMiB: r.MaxMem / mib, Tags: tags(r.Tags),
 		}
@@ -418,7 +431,7 @@ func (d *Driver) ListImages(ctx context.Context) ([]contract.MachineImage, error
 		if arch == "" {
 			arch = contract.ArchUnknown
 		}
-		out[i] = contract.MachineImage{ExternalID: strconv.Itoa(t.VMID), Name: t.Name, Arch: arch, ExternalScope: scope(t.Pool)}
+		out[i] = contract.MachineImage{ExternalID: strconv.Itoa(t.VMID), Name: t.Name, Arch: arch, ArchRefused: inv.refused[t.Node], ExternalScope: scope(t.Pool)}
 	}
 	return out, nil
 }

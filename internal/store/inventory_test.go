@@ -152,8 +152,11 @@ func TestApplySnapshotDerivesProjectsFromMappings(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := st.ApplySnapshot(ctx, snapshot(t0.Add(time.Minute), vm("100", "web", "pool:payment", 2), vm("101", "x", "pool:other", 2)), 3)
-	if err != nil || res.Updated != 1 {
-		t.Fatalf("sync after mapping = %+v, %v (ownership change must be recorded)", res, err)
+	if err != nil || res.Unchanged != 2 {
+		t.Fatalf("sync after mapping = %+v, %v (the mapping itself changed the owner)", res, err)
+	}
+	if got := changes(t, st, "100"); len(got) != 2 || got[1] != "updated" {
+		t.Fatalf("history of 100 = %v, want the ownership change", got)
 	}
 	payment := listVMs(t, st, store.ResourceFilter{ProjectIDs: []string{"payment"}})
 	if len(payment) != 1 || payment[0].ExternalID != "100" {

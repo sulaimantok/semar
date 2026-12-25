@@ -117,6 +117,7 @@ func (i placementInventory) capacity() int64 {
 type placementCapacity struct {
 	vcpus, vcpusUsed, memMB, memMBUsed int64
 	arch                               contract.Arch
+	archRefused                        bool
 }
 
 // placementFor reads one compute node's inventory, usage and arch traits.
@@ -153,6 +154,8 @@ func (d *Driver) placementFor(ctx context.Context, rp string) (placementCapacity
 		}
 	} else if ctx.Err() != nil {
 		return c, ctx.Err()
+	} else {
+		c.archRefused = errors.Is(err, contract.ErrAccessDenied)
 	}
 	return c, nil
 }
@@ -201,6 +204,7 @@ func (d *Driver) ListHypervisors(ctx context.Context) ([]contract.HypervisorNode
 			if errors.Is(err, contract.ErrAccessDenied) {
 				out[i].VCPUs, out[i].VCPUsUsed, out[i].MemoryMiB, out[i].MemoryMiBUsed = 0, 0, 0, 0
 				out[i].CapacityUnknown = true
+				out[i].ArchRefused = out[i].Arch == contract.ArchUnknown
 				return
 			}
 			if err != nil {
@@ -210,7 +214,7 @@ func (d *Driver) ListHypervisors(ctx context.Context) ([]contract.HypervisorNode
 			out[i].VCPUs, out[i].VCPUsUsed = int(c.vcpus), int(c.vcpusUsed)
 			out[i].MemoryMiB, out[i].MemoryMiBUsed = c.memMB, c.memMBUsed
 			if out[i].Arch == contract.ArchUnknown {
-				out[i].Arch = c.arch
+				out[i].Arch, out[i].ArchRefused = c.arch, c.archRefused
 			}
 		}(i, h.ID)
 	}
@@ -331,7 +335,8 @@ func (d *Driver) listServers(ctx context.Context, since time.Time) ([]contract.V
 
 	// Arch: image properties first, then the host's arch (technical notes §1).
 	hosts, err := d.listNovaHypervisors(ctx)
-	if err != nil && !errors.Is(err, contract.ErrAccessDenied) {
+	hostsRefused := errors.Is(err, contract.ErrAccessDenied)
+	if err != nil && !hostsRefused {
 		return nil, err
 	}
 	hostID := make(map[string]string, len(hosts))
@@ -341,7 +346,9 @@ func (d *Driver) listServers(ctx context.Context, since time.Time) ([]contract.V
 		hostArch[h.ID] = cpuArch(h.CPUInfo)
 	}
 	imageArch := map[string]contract.Arch{}
-	if images, err := d.ListImages(ctx); err == nil {
+	images, err := d.ListImages(ctx)
+	imagesRefused := errors.Is(err, contract.ErrAccessDenied)
+	if err == nil {
 		for _, img := range images {
 			imageArch[img.ExternalID] = img.Arch
 		}
@@ -352,9 +359,10 @@ func (d *Driver) listServers(ctx context.Context, since time.Time) ([]contract.V
 	// the image metadata Cinder copied onto their volumes; read only when
 	// some VM needs it.
 	var volumeArch map[string]contract.Arch
+	volumesRefused := false
 	for _, s := range servers {
 		if s.imageID() == "" && hostArch[hostID[s.Host]] == "" && len(s.VolumesAttached) > 0 {
-			volumeArch = d.volumeArchitectures(ctx, imageArch)
+			volumeArch, volumesRefused = d.volumeArchitectures(ctx, imageArch)
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -375,8 +383,9 @@ func (d *Driver) listServers(ctx context.Context, since time.Time) ([]contract.V
 		if a, ok := imageArch[vm.ImageID]; ok && a != contract.ArchUnknown {
 			vm.Arch = a
 		} else if a := hostArch[vm.HypervisorID]; a != "" && a != contract.ArchUnknown {
-			vm.Arch = a
+			vm.Arch, vm.ArchRefused = a, imagesRefused && vm.ImageID != ""
 		} else {
+			vm.ArchRefused = hostsRefused || imagesRefused || volumesRefused
 			for _, v := range s.VolumesAttached {
 				if a := volumeArch[v.ID]; a != "" && a != contract.ArchUnknown {
 					vm.Arch = a
@@ -405,17 +414,17 @@ func (d *Driver) listServers(ctx context.Context, since time.Time) ([]contract.V
 
 // volumeArchitectures maps volume IDs to the architecture recorded in their
 // volume_image_metadata (hw_architecture, architecture, or the source
-// image's). Errors yield an empty map: arch is a best-effort attribute.
-func (d *Driver) volumeArchitectures(ctx context.Context, imageArch map[string]contract.Arch) map[string]contract.Arch {
+// image's), and whether Cinder refused. Other errors only lose the hint.
+func (d *Driver) volumeArchitectures(ctx context.Context, imageArch map[string]contract.Arch) (map[string]contract.Arch, bool) {
 	out := map[string]contract.Arch{}
 	if ok, err := d.hasService(ctx, "volumev3"); err != nil || !ok {
-		return out
+		return out, false
 	}
 	params := map[string]string{}
 	if d.allProjects() {
 		params["all_tenants"] = "1"
 	}
-	_ = page(ctx, func(ctx context.Context, marker string) ([]string, error) {
+	err := page(ctx, func(ctx context.Context, marker string) ([]string, error) {
 		var resp struct {
 			Volumes []struct {
 				ID       string            `json:"id"`
@@ -441,7 +450,7 @@ func (d *Driver) volumeArchitectures(ctx context.Context, imageArch map[string]c
 		}
 		return ids, nil
 	})
-	return out
+	return out, errors.Is(err, contract.ErrAccessDenied)
 }
 
 // --- Images ---
