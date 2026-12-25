@@ -37,7 +37,7 @@ make lite-logs    # follow the worker
 make lite-down    # stop and keep the data
 ```
 
-To delete the data as well:
+Before you update to a newer version, [back up the database](runbooks/backup-restore.md#lite-profile). To delete the data as well:
 
 ```bash
 docker compose -f deploy/compose/compose.lite.yaml down -v

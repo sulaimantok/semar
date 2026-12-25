@@ -125,4 +125,4 @@ Edit a provider in place with **Edit** on its page or `PATCH /api/v1/providers/{
 
 To keep the history, back up the database first ([backup and restore](runbooks/backup-restore.md)).
 
-Upgrading from a build without this behavior also deletes what was left of providers removed earlier.
+Older builds only hid a removed provider and kept its records. Upgrading from one of them deletes those records too, and going back to the older build does not restore them, so back up the database before the upgrade.

@@ -23,4 +23,6 @@ With `SEMAR_AUDIT_WEBHOOK_URL` set, semar-api posts every audit event to that UR
 
 ## Restarts and upgrades
 
+Back up the database before every upgrade ([backup and restore](runbooks/backup-restore.md)). Migrations can delete data: the one that came with [permanent provider removal](providers.md#removing-a-provider) deletes what was left of providers removed earlier. Going back to an older version does not bring anything back; only a restore does.
+
 `semar-worker` never migrates the database. On start it waits until the migrations it needs are applied, and `semar-api` reports `not ready: schema` on `/readyz` while they are pending. The services can restart in any order during an upgrade.
