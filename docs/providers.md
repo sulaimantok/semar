@@ -117,7 +117,7 @@ Edit a provider in place with **Edit** on its page or `PATCH /api/v1/providers/{
 
 ### Removing a provider
 
-**Remove provider** on its page, or `DELETE /api/v1/providers/{id}`, permanently deletes the provider and everything SEMAR recorded about it: credentials, project mappings, role bindings for that provider, resources, their change history, and sync status. Nothing at the cloud changes.
+**Remove provider** on its page asks you to type the provider's name first. `DELETE /api/v1/providers/{id}` does not ask. Both permanently delete the provider and everything SEMAR recorded about it: credentials, project mappings, role bindings for that provider, resources, their change history, and sync status. Nothing at the cloud changes.
 
 - The audit log keeps every event, including the removal.
 - A sync that is still running cannot save anything afterwards. An open console closes within a minute.
