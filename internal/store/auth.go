@@ -147,10 +147,18 @@ func (s *Store) PrincipalForSession(ctx context.Context, tokenHash []byte) (*aut
 	return p, nil
 }
 
-// DeleteSession removes a session; deleting an unknown session is not an error.
-func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, tokenHash)
-	return mapErr(err)
+// DeleteSession removes a session and returns whose it was. Deleting an
+// unknown session is not an error and returns "".
+func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) (string, error) {
+	var username string
+	err := s.pool.QueryRow(ctx, `
+		DELETE FROM sessions s USING users u
+		WHERE s.token_hash = $1 AND u.id = s.user_id
+		RETURNING u.username`, tokenHash).Scan(&username)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return username, mapErr(err)
 }
 
 // DeleteExpiredSessions removes expired sessions and returns how many.

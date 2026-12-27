@@ -91,11 +91,11 @@ func (m *memOIDCStore) PrincipalForSession(_ context.Context, tokenHash []byte) 
 	}, nil
 }
 
-func (m *memOIDCStore) DeleteSession(_ context.Context, tokenHash []byte) error {
+func (m *memOIDCStore) DeleteSession(_ context.Context, tokenHash []byte) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.sessions, string(tokenHash))
-	return nil
+	return "", nil
 }
 
 func (m *memOIDCStore) DeleteExpiredSessions(_ context.Context) (int64, error) {

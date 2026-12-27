@@ -3,6 +3,8 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -364,5 +366,166 @@ func TestSnapshotAppliesTagAndNameRules(t *testing.T) {
 	}
 	if got["100"] != "payment" || got["101"] != "web" || got["102"] != "" {
 		t.Fatalf("projects = %v", got)
+	}
+}
+
+func TestListResourcesSearchStatusAndPaginationOver50(t *testing.T) {
+	st := inventoryStore(t)
+	ctx := context.Background()
+	mustCreate(t, st, provider("os-jkt", "fp-os-search"))
+	for _, p := range []string{"payment", "search"} {
+		if _, err := st.CreateProject(ctx, model.Project{ID: p, Name: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range []model.ProjectMapping{
+		{ProjectID: "payment", ProviderID: "pve-lab", ExternalScope: "pool:payment"},
+		{ProjectID: "search", ProviderID: "pve-lab", ExternalScope: "pool:search"},
+		{ProjectID: "payment", ProviderID: "os-jkt", ExternalScope: "proj-pay"},
+	} {
+		if _, err := st.CreateProjectMapping(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const vm51ExternalID = "550e8400-e29b-41d4-a716-446655440051"
+	var pveResources []store.ObservedResource
+	for i := 1; i <= 54; i++ {
+		id := fmt.Sprintf("0000-%02d", i)
+		name := fmt.Sprintf("worker-%02d", i)
+		scope := "pool:payment"
+		status := "running"
+		arch := "amd64"
+		spec := map[string]any{"vcpus": 2, "ipAddresses": []string{fmt.Sprintf("10.50.0.%d", i)}}
+		if i%5 == 0 {
+			status = "error"
+		}
+		if i%7 == 0 {
+			arch = "arm64"
+		}
+		if i == 51 {
+			id = vm51ExternalID
+			name = "Needle-Pay-51_prod%"
+			status = "error"
+			arch = "arm64"
+			spec["ipAddresses"] = []string{"10.50.0.51", "192.168.50.51", "2001:db8::51"}
+		}
+		if i == 52 {
+			// Malformed non-array ipAddresses must not break JSONB search.
+			spec["ipAddresses"] = "not-an-array"
+		}
+		if i == 53 {
+			scope = "pool:search"
+			name = "secret-search-53"
+			spec["ipAddresses"] = []string{"10.99.0.53", "192.168.99.53"}
+		}
+		if i == 54 {
+			scope = ""
+			name = "unassigned-54"
+			spec["ipAddresses"] = []string{"10.99.0.54"}
+		}
+		pveResources = append(pveResources, store.ObservedResource{
+			Kind: store.KindVM, ExternalID: id, Name: name, ExternalScope: scope, Arch: arch, Status: status, Spec: spec,
+		})
+	}
+	if _, err := st.ApplySnapshot(ctx, snapshot(t0, pveResources...), 3); err != nil {
+		t.Fatal(err)
+	}
+	osSnap := store.Snapshot{
+		ProviderID: "os-jkt", ObservedAt: t0,
+		Resources: []store.ObservedResource{
+			{
+				Kind: store.KindVM, ExternalID: "os-vm-1", Name: "needle-os-error", ExternalScope: "proj-pay",
+				Arch: "arm64", Status: "error", Spec: map[string]any{"vcpus": 4, "ipAddresses": []string{"172.16.0.10"}},
+			},
+		},
+	}
+	if _, err := st.ApplySnapshot(ctx, osSnap, 3); err != nil {
+		t.Fatal(err)
+	}
+
+	// Page 1 (limit 50) must not contain VM #51 because it sorts past index 50.
+	page1 := listVMs(t, st, store.ResourceFilter{ProviderID: "pve-lab", Limit: 50})
+	if len(page1) != 50 {
+		t.Fatalf("page1 len = %d, want 50", len(page1))
+	}
+	for _, r := range page1 {
+		if r.ExternalID == vm51ExternalID {
+			t.Fatalf("VM #51 unexpectedly appeared on unfiltered page 1")
+		}
+	}
+
+	// Search runs before pagination for substring, full external ID, primary/secondary/IPv6 IP.
+	for name, q := range map[string]string{
+		"name substring case-insensitive": "NEEDLE-PAY-51",
+		"literal wildcard chars":          "_prod%",
+		"full external ID":                vm51ExternalID,
+		"primary IP":                      "10.50.0.51",
+		"secondary IP":                    "192.168.50.51",
+		"IPv6 case-insensitive":           "2001:DB8::51",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := listVMs(t, st, store.ResourceFilter{Search: q, Limit: 50})
+			if len(got) != 1 || got[0].ExternalID != vm51ExternalID {
+				t.Fatalf("search %q got %+v, want [%s]", q, got, vm51ExternalID)
+			}
+		})
+	}
+
+	// Partial external ID and partial/prefix IP must not match.
+	for _, q := range []string{"550e8400-e29b", "192.168.50", "192.168.50.5", "not-an-array", "%%"} {
+		if got := listVMs(t, st, store.ResourceFilter{Search: q, Limit: 50}); len(got) != 0 {
+			t.Fatalf("search %q unexpectedly matched %d rows", q, len(got))
+		}
+	}
+
+	// Combined filters: provider + arch + status + project + search.
+	combined := listVMs(t, st, store.ResourceFilter{
+		ProviderID: "pve-lab", ProjectIDs: []string{"payment"}, Arch: "arm64", Status: "error", Search: "needle",
+	})
+	if len(combined) != 1 || combined[0].ExternalID != vm51ExternalID {
+		t.Fatalf("combined filter got %+v, want [%s]", combined, vm51ExternalID)
+	}
+
+	// RBAC: payment viewer cannot discover search or unassigned VMs via name, ID, or secondary IP.
+	payVis := store.Visibility{Grants: []store.Grant{{ProjectID: "payment"}}}
+	for _, q := range []string{"secret-search-53", "0000-53", "192.168.99.53", "unassigned-54", "0000-54", "10.99.0.54"} {
+		got, err := st.ListResources(ctx, store.ResourceFilter{Kind: store.KindVM, Visibility: payVis, Search: q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("RBAC leak for payment viewer searching %q: %+v", q, got)
+		}
+	}
+
+	// Deterministic pagination across all 55 VMs: no duplicates, no skipped items, sorted order.
+	var paged []string
+	var afterP, afterE string
+	for {
+		batch, err := st.ListResources(ctx, store.ResourceFilter{
+			Kind: store.KindVM, Visibility: store.Visibility{All: true},
+			AfterProvider: afterP, AfterExternalID: afterE, Limit: 7,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, r := range batch {
+			paged = append(paged, r.ProviderID+"/"+r.ExternalID)
+		}
+		last := batch[len(batch)-1]
+		afterP, afterE = last.ProviderID, last.ExternalID
+	}
+	if len(paged) != 55 {
+		t.Fatalf("paged count = %d, want 55", len(paged))
+	}
+	sorted := slices.Clone(paged)
+	slices.Sort(sorted)
+	compacted := slices.Compact(slices.Clone(paged))
+	if !slices.Equal(paged, sorted) || len(compacted) != 55 {
+		t.Fatalf("pagination not deterministic or has duplicates (unique=%d)", len(compacted))
 	}
 }

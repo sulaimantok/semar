@@ -95,8 +95,11 @@ func TestSessionsResolvePrincipal(t *testing.T) {
 	if err := st.SetUserDisabled(ctx, admin.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DeleteSession(ctx, live); err != nil {
-		t.Fatal(err)
+	if owner, err := st.DeleteSession(ctx, live); err != nil || owner != "admin" {
+		t.Fatalf("DeleteSession = %q, %v; want admin", owner, err)
+	}
+	if owner, err := st.DeleteSession(ctx, live); err != nil || owner != "" {
+		t.Fatalf("DeleteSession of a removed session = %q, %v; want none", owner, err)
 	}
 	if _, err := st.PrincipalForSession(ctx, live); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("deleted session: %v", err)

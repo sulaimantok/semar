@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"slices"
@@ -332,5 +334,152 @@ func TestGetResourceWithHistoryAndVisibility(t *testing.T) {
 	a.expect(a.call("GET", "/api/v1/resources/pve-lab/vm/ghost", ""), http.StatusNotFound, &ghost)
 	if *p404.Detail != *ghost.Detail {
 		t.Fatalf("hidden and missing resources differ: %q vs %q", *p404.Detail, *ghost.Detail)
+	}
+}
+
+func TestResourcesSearchStatusOver50AndRBAC(t *testing.T) {
+	a := newInventoryAPI(t)
+	a.expect(a.call("POST", "/api/v1/sites", `{"id":"site-a","name":"Site A"}`), http.StatusCreated, nil)
+	a.expect(a.call("PATCH", "/api/v1/providers/pve-lab", `{"siteId":"site-a"}`), http.StatusOK, nil)
+
+	const vm51ID = "zz550e84-e29b-41d4-a716-446655440051"
+	rs := make([]store.ObservedResource, 0, 54)
+	for i := 1; i <= 54; i++ {
+		id := fmt.Sprintf("vm-%02d", i)
+		name := fmt.Sprintf("node-%02d", i)
+		scope := "pool:payment"
+		status := "running"
+		arch := "amd64"
+		ipList := []string{fmt.Sprintf("10.20.0.%d", i)}
+		if i == 51 {
+			id = vm51ID
+			name = "Edge-Pay-51"
+			status = "error"
+			arch = "arm64"
+			ipList = []string{"10.20.0.51", "192.168.20.51"}
+		} else if i == 52 {
+			scope = "pool:search"
+			name = "Hidden-Search-52"
+			status = "error"
+			ipList = []string{"10.20.0.52", "192.168.20.52"}
+		} else if i%10 == 0 {
+			status = "unknown"
+		}
+		rs = append(rs, store.ObservedResource{
+			Kind: store.KindVM, ExternalID: id, Name: name, ExternalScope: scope, Arch: arch, Status: status,
+			Spec: map[string]any{"vcpus": 2, "ipAddresses": ipList},
+		})
+	}
+	if _, err := a.st.ApplySnapshot(t.Context(), store.Snapshot{ProviderID: "pve-lab", ObservedAt: syncedAt.Add(time.Minute), Resources: rs}, 3); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unfiltered page 1 (limit=50) does not reach VM #51 on pve-lab.
+	var page1 gen.ResourceList
+	a.expect(a.call("GET", "/api/v1/resources?kind=vm&providerId=pve-lab&limit=50", ""), http.StatusOK, &page1)
+	if len(page1.Items) != 50 || page1.NextCursor == nil {
+		t.Fatalf("page1 len=%d nextCursor=%v, want 50 with nextCursor", len(page1.Items), page1.NextCursor)
+	}
+	for _, item := range page1.Items {
+		if item.ExternalId == vm51ID {
+			t.Fatalf("VM #51 should not be on unfiltered page 1")
+		}
+	}
+
+	// Searching finds VM #51 across the full authorized inventory before pagination.
+	for _, q := range []string{"edge-pay-51", vm51ID, "192.168.20.51"} {
+		got := a.resourceIDs(t, "kind=vm&limit=50&q="+url.QueryEscape(q))
+		if !slices.Equal(got, []string{vm51ID}) {
+			t.Fatalf("q=%q got %v, want [%s]", q, got, vm51ID)
+		}
+	}
+
+	// Combined filters: site + project + provider + arch + status + q.
+	if got := a.resourceIDs(t, "kind=vm&siteId=site-a&projectId=payment&providerId=pve-lab&arch=arm64&status=error&q=edge-pay"); !slices.Equal(got, []string{vm51ID}) {
+		t.Fatalf("combined filter got %v, want [%s]", got, vm51ID)
+	}
+	if got := a.resourceIDs(t, "kind=vm&status=unknown"); len(got) != 5 {
+		t.Fatalf("status=unknown got %d items (%v), want 5", len(got), got)
+	}
+
+	// Input validation.
+	tooLong := strings.Repeat("a", 256)
+	for _, query := range []string{
+		"kind=vm&status=bogus",
+		"kind=vm&q=" + tooLong,
+		"kind=vm&q=" + url.QueryEscape(strings.Repeat("\U0001F680", 256)),
+		"kind=vm&q=bad%00query",
+	} {
+		a.expect(a.call("GET", "/api/v1/resources?"+query, ""), http.StatusBadRequest, nil)
+	}
+	// Supplementary Unicode code points (128, 129, 255) are allowed (UTF-8 runes <= 255).
+	for _, count := range []int{128, 129, 255} {
+		a.expect(a.call("GET", "/api/v1/resources?kind=vm&q="+url.QueryEscape(strings.Repeat("\U0001F680", count)), ""), http.StatusOK, nil)
+	}
+	// Whitespace-only q is treated as no search filter.
+	var wsPage gen.ResourceList
+	a.expect(a.call("GET", "/api/v1/resources?kind=vm&providerId=pve-lab&limit=50&q=%20%20", ""), http.StatusOK, &wsPage)
+	if len(wsPage.Items) != 50 {
+		t.Fatalf("whitespace q returned %d items, want 50", len(wsPage.Items))
+	}
+
+	// Deterministic pagination with status filter (limit=2).
+	var errorKeys []string
+	query := "kind=vm&status=error&limit=2"
+	for pages := 0; pages < 10; pages++ {
+		var list gen.ResourceList
+		a.expect(a.call("GET", "/api/v1/resources?"+query, ""), http.StatusOK, &list)
+		for _, r := range list.Items {
+			errorKeys = append(errorKeys, r.ProviderId+"/"+r.ExternalId)
+		}
+		if list.NextCursor == nil {
+			break
+		}
+		query = "kind=vm&status=error&limit=2&cursor=" + url.QueryEscape(*list.NextCursor)
+	}
+	wantErrors := []string{"pve-lab/vm-52", "pve-lab/" + vm51ID}
+	if !slices.Equal(errorKeys, wantErrors) {
+		t.Fatalf("paged error VMs = %v, want %v", errorKeys, wantErrors)
+	}
+
+	// Cross-scope RBAC: payment viewer cannot locate search VM #52 by name, external ID, or secondary IP.
+	a.loginAs(t, "payonly", auth.RoleBinding{Role: auth.RoleViewer, ProjectID: "payment"})
+	for _, q := range []string{"Hidden-Search-52", "vm-52", "192.168.20.52"} {
+		if got := a.resourceIDs(t, "kind=vm&status=error&q="+url.QueryEscape(q)); len(got) != 0 {
+			t.Fatalf("cross-scope RBAC leak for q=%q: %v", q, got)
+		}
+	}
+	if got := a.resourceIDs(t, "kind=vm&status=error"); !slices.Equal(got, []string{vm51ID}) {
+		t.Fatalf("payment viewer error VMs = %v, want [%s]", got, vm51ID)
+	}
+}
+
+// The q limit counts Unicode code points, not bytes or UTF-16 units.
+func TestSearchLengthBoundaryOverHTTP(t *testing.T) {
+	a := newSettingsAPI(t)
+	srv := httptest.NewServer(a.h)
+	defer srv.Close()
+	for name, char := range map[string]string{"ascii": "a", "two-byte": "\u00e9", "supplementary": "\U0001F680"} {
+		for _, tc := range []struct{ count, status int }{
+			{255, http.StatusOK},
+			{256, http.StatusBadRequest},
+		} {
+			t.Run(fmt.Sprintf("%s/%d", name, tc.count), func(t *testing.T) {
+				q := url.Values{"kind": {"vm"}, "q": {strings.Repeat(char, tc.count)}}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/resources?"+q.Encode(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.AddCookie(a.cookie)
+				res, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = res.Body.Close() }()
+				if res.StatusCode != tc.status {
+					t.Fatalf("status = %d, want %d", res.StatusCode, tc.status)
+				}
+			})
+		}
 	}
 }

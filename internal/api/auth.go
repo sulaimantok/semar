@@ -21,7 +21,7 @@ type AuthStore interface {
 	UserByUsername(ctx context.Context, username string) (store.User, error)
 	CreateSession(ctx context.Context, tokenHash []byte, userID string, expiresAt time.Time) error
 	PrincipalForSession(ctx context.Context, tokenHash []byte) (*auth.Principal, error)
-	DeleteSession(ctx context.Context, tokenHash []byte) error
+	DeleteSession(ctx context.Context, tokenHash []byte) (username string, err error)
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
 }
 
@@ -97,6 +97,11 @@ func (s *server) authorize(next gen.StrictHandlerFunc, operation string) gen.Str
 		}
 		p := auth.PrincipalFrom(ctx)
 		if required >= accessAuthenticated && p == nil {
+			// A 401 would tell a signed-in user that their session has ended.
+			if failed, _ := ctx.Value(sessionLookupFailedKey{}).(bool); failed {
+				writeProblem(w, r, http.StatusServiceUnavailable, "could not check the session; try again")
+				return nil, nil
+			}
 			writeProblem(w, r, http.StatusUnauthorized, "authentication required")
 			return nil, nil
 		}
@@ -108,30 +113,38 @@ func (s *server) authorize(next gen.StrictHandlerFunc, operation string) gen.Str
 	}
 }
 
+// sessionHashKey holds the hash of the presented session token, whether or
+// not it resolved to a principal; authorization must use the principal.
 type sessionHashKey struct{}
+
+type sessionLookupFailedKey struct{}
 
 // withAuthentication resolves the session cookie to a principal. Invalid or
 // expired sessions leave the request anonymous.
 func withAuthentication(st AuthStore, log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(auth.SessionCookie)
-		if err != nil || st == nil || cookie.Value == "" {
+		if err != nil || cookie.Value == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		hash := auth.HashSessionToken(cookie.Value)
-		p, err := st.PrincipalForSession(r.Context(), hash)
+		ctx := context.WithValue(r.Context(), sessionHashKey{}, hash)
+		if st == nil {
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		p, err := st.PrincipalForSession(ctx, hash)
 		if err != nil {
 			if !errors.Is(err, store.ErrNotFound) {
 				log.ErrorContext(r.Context(), "session lookup failed", slog.Any("error", err),
 					slog.String("request_id", RequestIDFrom(r.Context())))
+				ctx = context.WithValue(ctx, sessionLookupFailedKey{}, true)
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
-		ctx := auth.WithPrincipal(r.Context(), p)
-		ctx = context.WithValue(ctx, sessionHashKey{}, hash)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(ctx, p)))
 	})
 }
 
@@ -281,30 +294,46 @@ func (s *server) Login(ctx context.Context, req gen.LoginRequestObject) (gen.Log
 	_ = s.audit(ctx, u.Username, "auth.login", u.Username, store.AuditSuccess, nil)
 
 	cookie := s.sessionCookie(token, expires).String()
-	return gen.Login200JSONResponse{Body: toMe(p), Headers: gen.Login200ResponseHeaders{SetCookie: &cookie}}, nil
+	return gen.Login200JSONResponse{Body: toMe(p, hash), Headers: gen.Login200ResponseHeaders{SetCookie: &cookie}}, nil
 }
 
-func (s *server) Logout(ctx context.Context, _ gen.LogoutRequestObject) (gen.LogoutResponseObject, error) {
-	if hash, ok := ctx.Value(sessionHashKey{}).([]byte); ok && s.opts.Auth != nil {
-		if err := s.opts.Auth.DeleteSession(ctx, hash); err != nil {
-			s.opts.Logger.ErrorContext(ctx, "delete session failed", slog.Any("error", err))
-			const instance = "/api/v1/auth/logout"
-			return gen.LogoutdefaultApplicationProblemPlusJSONResponse{
-				StatusCode: http.StatusInternalServerError,
-				Body:       newProblem(ctx, instance, http.StatusInternalServerError, ""),
-			}, nil
-		}
-		p := auth.PrincipalFrom(ctx)
-		_ = s.audit(ctx, p.Username, "auth.logout", p.Username, store.AuditSuccess, nil)
+func (s *server) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.LogoutResponseObject, error) {
+	fail := func(status int, detail string) (gen.LogoutResponseObject, error) {
+		return gen.LogoutdefaultApplicationProblemPlusJSONResponse{
+			StatusCode: status, Body: newProblem(ctx, "/api/v1/auth/logout", status, detail),
+		}, nil
 	}
-	cleared := s.sessionCookie("", time.Unix(0, 0)) //nolint:gosec // see sessionCookie
-	cleared.MaxAge = -1
-	cookie := cleared.String()
-	return gen.Logout204Response{Headers: gen.Logout204ResponseHeaders{SetCookie: &cookie}}, nil
+	if req.Body == nil || req.Body.SessionId == "" {
+		return fail(http.StatusBadRequest, "sessionId is required")
+	}
+	// Revoke by the presented token, not the principal: its lookup may have failed.
+	if hash, ok := ctx.Value(sessionHashKey{}).([]byte); ok {
+		if s.opts.Auth == nil {
+			return fail(http.StatusServiceUnavailable, "authentication not configured")
+		}
+		// The browser may have signed in again since the caller learned its
+		// session. The check and the delete use the same request's cookie, so
+		// no other session can slip in between.
+		if req.Body.SessionId != auth.SessionID(hash) {
+			return fail(http.StatusConflict, "the browser now has a different session, which was left active")
+		}
+		username, err := s.opts.Auth.DeleteSession(ctx, hash)
+		if err != nil {
+			s.opts.Logger.ErrorContext(ctx, "delete session failed", slog.Any("error", err))
+			return fail(http.StatusInternalServerError, "sign-out failed; the session may still be active")
+		}
+		if username != "" {
+			_ = s.audit(ctx, username, "auth.logout", username, store.AuditSuccess, nil)
+		}
+	}
+	// No Set-Cookie: a late response would expire the cookie of a newer
+	// sign-in in the same browser. The leftover token is already revoked.
+	return gen.Logout204Response{}, nil
 }
 
 func (s *server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
-	return gen.GetMe200JSONResponse(toMe(auth.PrincipalFrom(ctx))), nil
+	hash, _ := ctx.Value(sessionHashKey{}).([]byte)
+	return gen.GetMe200JSONResponse(toMe(auth.PrincipalFrom(ctx), hash)), nil
 }
 
 func (s *server) sessionCookie(value string, expires time.Time) *http.Cookie {
@@ -321,12 +350,13 @@ func (s *server) sessionCookie(value string, expires time.Time) *http.Cookie {
 	}
 }
 
-func toMe(p *auth.Principal) gen.Me {
+func toMe(p *auth.Principal, sessionHash []byte) gen.Me {
 	me := gen.Me{Roles: []gen.RoleBinding{}}
 	if p == nil {
 		return me
 	}
 	me.Username = p.Username
+	me.SessionId = auth.SessionID(sessionHash)
 	for _, b := range p.Bindings {
 		rb := gen.RoleBinding{Role: gen.Role(b.Role)}
 		if b.ProjectID != "" {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -513,6 +514,12 @@ type ResourceFilter struct {
 	SiteID string
 	// Arch narrows results to one architecture (amd64, arm64, unknown).
 	Arch string
+	// Status narrows results to one normalized status.
+	Status string
+	// Search filters across all authorized resources before pagination:
+	// case-insensitive name substring, exact external_id, or exact IP
+	// (including secondary addresses) in spec.ipAddresses.
+	Search string
 	// ProjectIDs narrows results to these projects (a user-chosen filter);
 	// nil means no narrowing. RBAC is Visibility, not this field.
 	ProjectIDs []string
@@ -534,6 +541,7 @@ func (s *Store) ListResources(ctx context.Context, f ResourceFilter) ([]Resource
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 1000
 	}
+	search := strings.TrimSpace(f.Search)
 	q := &queryArgs{}
 	sql := `
 		SELECT provider_id, kind, external_id, name, external_scope, coalesce(project_id, ''), arch, status,
@@ -544,6 +552,16 @@ func (s *Store) ListResources(ctx context.Context, f ResourceFilter) ([]Resource
 		  AND (` + q.add(f.ProjectIDs) + `::text[] IS NULL OR project_id = ANY(` + q.last() + `))
 		  AND ` + siteClause(q, f.SiteID) + `
 		  AND (` + q.add(f.Arch) + ` = '' OR arch = ` + q.last() + `)
+		  AND (` + q.add(f.Status) + ` = '' OR status = ` + q.last() + `)
+		  AND (` + q.add(search) + ` = '' OR (
+		        strpos(lower(name), lower(` + q.last() + `)) > 0
+		     OR external_id = ` + q.last() + `
+		     OR EXISTS (
+		          SELECT 1
+		          FROM jsonb_array_elements_text(
+		            CASE WHEN jsonb_typeof(spec->'ipAddresses') = 'array' THEN spec->'ipAddresses' ELSE '[]'::jsonb END
+		          ) AS ip(addr)
+		          WHERE lower(ip.addr) = lower(` + q.last() + `))))
 		  AND (` + q.add(f.IncludeOrphaned) + ` OR orphaned_at IS NULL)
 		  AND (provider_id, external_id) > (` + q.add(f.AfterProvider) + `, ` + q.add(f.AfterExternalID) + `)
 		  AND ` + f.Visibility.clause(q) + `

@@ -255,6 +255,36 @@ func (e SyncStatusStatus) Valid() bool {
 	}
 }
 
+// Defines values for VMStatus.
+const (
+	VMStatusBuilding VMStatus = "building"
+	VMStatusError    VMStatus = "error"
+	VMStatusPaused   VMStatus = "paused"
+	VMStatusRunning  VMStatus = "running"
+	VMStatusStopped  VMStatus = "stopped"
+	VMStatusUnknown  VMStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the VMStatus enum.
+func (e VMStatus) Valid() bool {
+	switch e {
+	case VMStatusBuilding:
+		return true
+	case VMStatusError:
+		return true
+	case VMStatusPaused:
+		return true
+	case VMStatusRunning:
+		return true
+	case VMStatusStopped:
+		return true
+	case VMStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListResourcesParamsArch.
 const (
 	ListResourcesParamsArchAmd64   ListResourcesParamsArch = "amd64"
@@ -384,10 +414,19 @@ type LoginRequest struct {
 	Username string `json:"username"`
 }
 
+// LogoutRequest defines model for LogoutRequest.
+type LogoutRequest struct {
+	// SessionId The session to end, as reported by sign-in or /auth/me.
+	SessionId string `json:"sessionId"`
+}
+
 // Me defines model for Me.
 type Me struct {
-	Roles    []RoleBinding `json:"roles"`
-	Username string        `json:"username"`
+	Roles []RoleBinding `json:"roles"`
+
+	// SessionId Names the current session so that sign-out can target it. It is not a credential, and the session token cannot be derived from it.
+	SessionId string `json:"sessionId"`
+	Username  string `json:"username"`
 }
 
 // OIDCProviderInfo defines model for OIDCProviderInfo.
@@ -699,6 +738,9 @@ type VMPowerResult struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
+// VMStatus defines model for VMStatus.
+type VMStatus string
+
 // VersionInfo defines model for VersionInfo.
 type VersionInfo struct {
 	Commit    string `json:"commit"`
@@ -747,10 +789,19 @@ type ListResourcesParams struct {
 	ProjectId  *EntityId    `form:"projectId,omitempty" json:"projectId,omitempty"`
 
 	// SiteId Only resources of providers in this site.
-	SiteId          *EntityId                `form:"siteId,omitempty" json:"siteId,omitempty"`
-	Arch            *ListResourcesParamsArch `form:"arch,omitempty" json:"arch,omitempty"`
-	IncludeOrphaned *bool                    `form:"includeOrphaned,omitempty" json:"includeOrphaned,omitempty"`
-	Limit           *int                     `form:"limit,omitempty" json:"limit,omitempty"`
+	SiteId *EntityId                `form:"siteId,omitempty" json:"siteId,omitempty"`
+	Arch   *ListResourcesParamsArch `form:"arch,omitempty" json:"arch,omitempty"`
+
+	// Status Only resources with this normalized status (VM statuses).
+	Status *VMStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Q Search across all authorized resources before pagination. Matches
+	// a case-insensitive substring of `name`, an exact `externalId`, or
+	// an exact IP address in `spec.ipAddresses` (including secondary and
+	// IPv6 addresses, case-insensitive).
+	Q               *string `form:"q,omitempty" json:"q,omitempty"`
+	IncludeOrphaned *bool   `form:"includeOrphaned,omitempty" json:"includeOrphaned,omitempty"`
+	Limit           *int    `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Cursor Opaque cursor from a previous page's `nextCursor`.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -761,6 +812,9 @@ type ListResourcesParamsArch string
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
+
+// LogoutJSONRequestBody defines body for Logout for application/json ContentType.
+type LogoutJSONRequestBody = LogoutRequest
 
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = ProjectCreate
@@ -794,7 +848,7 @@ type ServerInterface interface {
 	// Login Sign in with a local account
 	// (POST /api/v1/auth/login)
 	Login(w http.ResponseWriter, r *http.Request)
-	// Logout Sign out and clear the session cookie
+	// Logout Sign out and end the session
 	// (POST /api/v1/auth/logout)
 	Logout(w http.ResponseWriter, r *http.Request)
 	// GetMe The signed-in user and their role bindings
@@ -1594,6 +1648,32 @@ func (siw *ServerInterfaceWrapper) ListResources(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "includeOrphaned" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "includeOrphaned", r.URL.Query(), &params.IncludeOrphaned, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
@@ -2027,24 +2107,17 @@ func (response LogindefaultApplicationProblemPlusJSONResponse) VisitLoginRespons
 }
 
 type LogoutRequestObject struct {
+	Body *LogoutJSONRequestBody
 }
 
 type LogoutResponseObject interface {
 	VisitLogoutResponse(w http.ResponseWriter) error
 }
 
-type Logout204ResponseHeaders struct {
-	SetCookie *string
-}
-
 type Logout204Response struct {
-	Headers Logout204ResponseHeaders
 }
 
 func (response Logout204Response) VisitLogoutResponse(w http.ResponseWriter) error {
-	if response.Headers.SetCookie != nil {
-		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
-	}
 	w.WriteHeader(204)
 	return nil
 }
@@ -3221,7 +3294,7 @@ type StrictServerInterface interface {
 	// Login Sign in with a local account
 	// (POST /api/v1/auth/login)
 	Login(ctx context.Context, request LoginRequestObject) (LoginResponseObject, error)
-	// Logout Sign out and clear the session cookie
+	// Logout Sign out and end the session
 	// (POST /api/v1/auth/logout)
 	Logout(ctx context.Context, request LogoutRequestObject) (LogoutResponseObject, error)
 	// GetMe The signed-in user and their role bindings
@@ -3389,6 +3462,13 @@ func (sh *strictHandler) Login(w http.ResponseWriter, r *http.Request) {
 // Logout operation middleware
 func (sh *strictHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	var request LogoutRequestObject
+
+	var body LogoutJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.Logout(ctx, request.(LogoutRequestObject))

@@ -60,7 +60,7 @@ func (m *memPowerStore) UserByUsername(context.Context, string) (store.User, err
 	return store.User{}, store.ErrNotFound
 }
 func (m *memPowerStore) CreateSession(context.Context, []byte, string, time.Time) error { return nil }
-func (m *memPowerStore) DeleteSession(context.Context, []byte) error                    { return nil }
+func (m *memPowerStore) DeleteSession(context.Context, []byte) (string, error)          { return "", nil }
 func (m *memPowerStore) DeleteExpiredSessions(context.Context) (int64, error)           { return 0, nil }
 
 func (m *memPowerStore) PrincipalForSession(_ context.Context, tokenHash []byte) (*auth.Principal, error) {
