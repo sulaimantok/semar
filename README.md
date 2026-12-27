@@ -202,7 +202,10 @@ None of these versions is released yet:
   VE clouds.
 - **v0.2.0:** power actions and OIDC checked against real systems, then creating
   and changing VMs.
-- **v0.3.0:** Kubernetes clusters on OpenStack.
+- **v0.3.0:** moving VMs from VMware to OpenStack, then to Proxmox VE.
+- **v0.4.0:** backup and recovery through
+  [ops-dras](https://github.com/sulaimantok/ops-dras).
+- **v0.5.0:** Docker and Podman hosts, then Kubernetes clusters on OpenStack.
 
 The [full roadmap](docs/ROADMAP.md) lists what is left for each version and what
 comes after.
