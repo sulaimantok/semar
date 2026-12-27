@@ -196,7 +196,7 @@ describe("ProviderDetailPage", () => {
     fireEvent.click(save);
 
     // The form closes on success; the page then refetches the provider.
-    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByRole("heading", { name: "Edit provider" })).toBeNull());
     expect(sent).toEqual({ name: "PVE Lab (prod)" });
   });
 
@@ -455,5 +455,143 @@ describe("ProviderDetailPage", () => {
     rejectA(problem(500, "Internal Server Error", "provider-a-error"));
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names a legacy provider the same way in the credential deletion box as in its heading", async () => {
+    render(admin, {
+      "GET /api/v1/providers/pve-lab": () => json(200, { ...provider, name: "PVE\r\nLab" }),
+    });
+
+    expect(await screen.findByRole("heading", { level: 2, name: "PVE\\r\\nLab" })).toBeTruthy();
+    const deleteBtn = await screen.findByRole("button", { name: "Delete discovery credential for provider" });
+    fireEvent.click(deleteBtn);
+
+    const form = document.getElementById(deleteBtn.getAttribute("aria-controls")!)!;
+    expect(within(form).getByRole("heading").textContent).toBe(
+      "Delete discovery:provider credential from PVE\\r\\nLabpve-lab",
+    );
+    expect(within(form).getByText("PVE\\r\\nLab")).toBeTruthy();
+  });
+
+  it("removes a legacy provider whose name contains CRLF using its escaped single-line form", async () => {
+    const legacy = { ...provider, name: "PVE\r\nLab" };
+    const deleted = vi.fn(() => new Response(null, { status: 204 }));
+    render(admin, {
+      "GET /api/v1/providers/pve-lab": () => json(200, legacy),
+      "DELETE /api/v1/providers/pve-lab": deleted,
+    });
+
+    expect(await screen.findByRole("heading", { level: 2, name: "PVE\\r\\nLab" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove provider" }));
+
+    const input = screen.getByLabelText("Type PVE\\r\\nLab to continue") as HTMLInputElement;
+    const confirm = screen.getByRole("button", { name: "Remove PVE\\r\\nLab" }) as HTMLButtonElement;
+    const describedIds = (input.getAttribute("aria-describedby") ?? "").split(/\s+/);
+    const describedText = describedIds.map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    expect(describedText).toMatch(/contains line breaks/);
+
+    for (const wrong of ["", "PVELab", "PVE Lab", "PVE\\nLab", "PVE\\r\\nLab "]) {
+      fireEvent.change(input, { target: { value: wrong } });
+      expect(confirm.disabled, wrong).toBe(true);
+      fireEvent.submit(input.form!);
+    }
+    expect(deleted).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "PVE\\r\\nLab" } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect(await screen.findByText("providers list")).toBeTruthy();
+    expect(deleted).toHaveBeenCalledOnce();
+  });
+
+  it("escapes literal backslashes when confirming a legacy provider with line breaks", async () => {
+    const legacy = { ...provider, name: "PVE\\n\nLab" };
+    const deleted = vi.fn(() => new Response(null, { status: 204 }));
+    render(admin, {
+      "GET /api/v1/providers/pve-lab": () => json(200, legacy),
+      "DELETE /api/v1/providers/pve-lab": deleted,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove provider" }));
+    const input = screen.getByLabelText("Type PVE\\\\n\\nLab to continue") as HTMLInputElement;
+    const confirm = screen.getByRole("button", { name: "Remove PVE\\\\n\\nLab" }) as HTMLButtonElement;
+
+    fireEvent.change(input, { target: { value: "PVE\\n\\nLab" } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "PVE\\\\n\\nLab" } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect(await screen.findByText("providers list")).toBeTruthy();
+    expect(deleted).toHaveBeenCalledOnce();
+  });
+
+  it("keeps literal backslash-n confirmation distinct from a real newline", async () => {
+    const literal = { ...provider, name: "A\\nB" };
+    const deleted = vi.fn(() => new Response(null, { status: 204 }));
+    render(admin, {
+      "GET /api/v1/providers/pve-lab": () => json(200, literal),
+      "DELETE /api/v1/providers/pve-lab": deleted,
+    });
+
+    expect(await screen.findByRole("heading", { level: 2, name: "A\\\\nB" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove provider" }));
+
+    const input = screen.getByLabelText("Type A\\\\nB to continue") as HTMLInputElement;
+    const confirm = screen.getByRole("button", { name: "Remove A\\\\nB" }) as HTMLButtonElement;
+    const describedIds = (input.getAttribute("aria-describedby") ?? "").split(/\s+/);
+    const describedText = describedIds.map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    expect(describedText).toMatch(/Backslashes in this provider name are doubled/);
+
+    fireEvent.change(input, { target: { value: "A\\nB" } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "A\\\\nB" } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect(await screen.findByText("providers list")).toBeTruthy();
+    expect(deleted).toHaveBeenCalledOnce();
+  });
+
+  it("explains legacy line breaks in the edit form and blocks whitespace-only renames", async () => {
+    const patched = vi.fn();
+    render(admin, {
+      "GET /api/v1/providers/pve-lab": () => json(200, { ...provider, name: "PVE\nLab" }),
+      "PATCH /api/v1/providers/pve-lab": patched,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("note").textContent).toMatch(/legacy name contains line breaks/);
+
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/required/);
+    expect(patched).not.toHaveBeenCalled();
+  });
+
+  it("blocks editing only the site on a legacy provider with line breaks until its name is corrected", async () => {
+    let sent: unknown;
+    const patched = vi.fn(async (req: Request) => {
+      sent = await req.json();
+      return json(200, { ...provider, name: "PVE Lab", siteId: "site-a" });
+    });
+    render(admin, {
+      "GET /api/v1/sites": () => json(200, { items: [{ id: "site-a", name: "Site A", labels: {}, createdAt: "", updatedAt: "" }] }),
+      "GET /api/v1/providers/pve-lab": () => json(200, { ...provider, name: "PVE\r\nLab" }),
+      "PATCH /api/v1/providers/pve-lab": patched,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await screen.findByRole("option", { name: "Site A" });
+    fireEvent.change(screen.getByLabelText(/^Site/), { target: { value: "site-a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/legacy provider name contains line breaks/i);
+    expect(patched).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "PVE Lab" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await vi.waitFor(() => expect(screen.queryByRole("heading", { name: "Edit provider" })).toBeNull());
+    expect(patched).toHaveBeenCalledOnce();
+    expect(sent).toEqual({ name: "PVE Lab", siteId: "site-a" });
   });
 });

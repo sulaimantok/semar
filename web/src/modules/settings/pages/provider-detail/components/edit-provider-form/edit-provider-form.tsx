@@ -6,6 +6,7 @@ import { TLS_HINT } from "../../../../constants/settings";
 import { useUpdateProvider } from "../../../../hooks/use-settings-mutations";
 import { useSites } from "../../../../hooks/use-settings-queries";
 import type { IProvider, IProviderUpdate } from "../../../../services/settings-service";
+import { hasLineBreak, trimProviderName, validateProviderName } from "../../../../utils/provider-name";
 
 import { editProviderFormStyles as styles } from "./edit-provider-form.styles";
 
@@ -30,9 +31,11 @@ export function EditProviderForm({ provider, onDone }: IEditProviderFormProps) {
   const [endpoints, setEndpoints] = useState(provider.endpoints.join("\n"));
   const [regionName, setRegionName] = useState(provider.regionName);
   const [tlsFingerprint, setTlsFingerprint] = useState(provider.tlsFingerprint ?? "");
+  const [nameError, setNameError] = useState<string | null>(null);
 
   const patch: IProviderUpdate = {};
-  if (name.trim() !== provider.name) patch.name = name;
+  const legacyLineBreaks = hasLineBreak(provider.name);
+  if (name !== provider.name && trimProviderName(name) !== provider.name) patch.name = name;
   if (siteId !== (provider.siteId ?? "")) patch.siteId = siteId;
   const newEndpoints = lines(endpoints);
   if (newEndpoints.join("\n") !== provider.endpoints.join("\n")) patch.endpoints = newEndpoints;
@@ -43,7 +46,19 @@ export function EditProviderForm({ provider, onDone }: IEditProviderFormProps) {
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (changed) update.mutate(patch, { onSuccess: onDone });
+    if (!changed) return;
+    const effectiveName = patch.name ?? provider.name;
+    const validationError = validateProviderName(effectiveName);
+    if (validationError) {
+      setNameError(
+        patch.name === undefined && legacyLineBreaks
+          ? "This legacy provider name contains line breaks. Correct the name to a single line before saving changes."
+          : validationError,
+      );
+      return;
+    }
+    setNameError(null);
+    update.mutate(patch, { onSuccess: onDone });
   };
 
   return (
@@ -52,10 +67,29 @@ export function EditProviderForm({ provider, onDone }: IEditProviderFormProps) {
         Edit provider
       </h3>
       <div className={styles.form}>
+        {nameError && (
+          <p className={styles.fieldError} role="alert">
+            {nameError}
+          </p>
+        )}
         <ApiErrorAlert error={update.error} />
         <FormField label="Name">
-          <input className={styles.input} required value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            className={styles.input}
+            required
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (nameError) setNameError(null);
+            }}
+          />
         </FormField>
+        {legacyLineBreaks && (
+          <p className={styles.note} role="note">
+            This legacy name contains line breaks, which single-line inputs cannot keep. Enter a new name without line
+            breaks to update this provider, or remove it instead.
+          </p>
+        )}
         <FormField label="Site" optional>
           <select className={styles.input} value={siteId} onChange={(e) => setSiteId(e.target.value)}>
             <option value="">No site</option>

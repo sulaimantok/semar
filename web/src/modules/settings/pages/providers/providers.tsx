@@ -9,6 +9,7 @@ import { ENTITY_ID_HINT, ENTITY_ID_PATTERN, PROVIDER_TYPES, TLS_HINT } from "../
 import { useCreateProvider } from "../../hooks/use-settings-mutations";
 import { useSettingsProviders, useSites } from "../../hooks/use-settings-queries";
 import type { IProviderType } from "../../services/settings-service";
+import { formatProviderNameForDisplay, validateProviderName } from "../../utils/provider-name";
 
 import { providersStyles as styles } from "./providers.styles";
 
@@ -54,7 +55,7 @@ export function ProvidersPage() {
                 <tr key={p.id}>
                   <td className={styles.td}>
                     <Link className={styles.link} to={`/settings/providers/${p.id}`}>
-                      {p.name}
+                      {formatProviderNameForDisplay(p.name)}
                     </Link>
                     <div className={styles.mono}>{p.id}</div>
                   </td>
@@ -92,9 +93,16 @@ function CreateProviderForm() {
   const [endpoints, setEndpoints] = useState("");
   const [regionName, setRegionName] = useState("");
   const [tlsFingerprint, setTlsFingerprint] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
+    const validationError = validateProviderName(name);
+    if (validationError) {
+      setNameError(validationError);
+      return;
+    }
+    setNameError(null);
     create.mutate(
       {
         id,
@@ -115,6 +123,7 @@ function CreateProviderForm() {
           setEndpoints("");
           setRegionName("");
           setTlsFingerprint("");
+          setNameError(null);
         },
       },
     );
@@ -126,12 +135,25 @@ function CreateProviderForm() {
         Register a provider
       </h3>
       <div className={styles.form}>
+        {nameError && (
+          <p className={styles.fieldError} role="alert">
+            {nameError}
+          </p>
+        )}
         <ApiErrorAlert error={create.error} />
         <FormField label="ID" hint={ENTITY_ID_HINT}>
           <input className={styles.input} required pattern={ENTITY_ID_PATTERN} value={id} onChange={(e) => setId(e.target.value)} />
         </FormField>
         <FormField label="Name">
-          <input className={styles.input} required value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            className={styles.input}
+            required
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (nameError) setNameError(null);
+            }}
+          />
         </FormField>
         <FormField label="Type">
           <select className={styles.input} value={type} onChange={(e) => setType(e.target.value as IProviderType)}>
@@ -178,7 +200,7 @@ function CreateProviderForm() {
           </button>
           {create.isSuccess && (
             <span className={styles.success} role="status">
-              Registered {create.data.name}. Open it to add credentials and follow its first sync.
+              Registered {formatProviderNameForDisplay(create.data.name)}. Open it to add credentials and follow its first sync.
             </span>
           )}
         </div>

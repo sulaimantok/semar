@@ -164,6 +164,51 @@ func TestProviderLifecycle(t *testing.T) {
 	}
 }
 
+func TestProviderNameValidationAndLegacyDelete(t *testing.T) {
+	st := storetest.New(t)
+	ctx := context.Background()
+
+	for i, badName := range []string{"bad\nname", "bad\rname", "bad\r\nname", "bad\n", "\rbad", "   "} {
+		bad := provider("bad-"+strconv.Itoa(i), "fp-bad-"+strconv.Itoa(i))
+		bad.Name = badName
+		if _, err := st.CreateProvider(ctx, bad); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("CreateProvider(%q): %v, want ErrInvalid", badName, err)
+		}
+	}
+
+	p := provider("os-ok", "fp-ok")
+	if _, err := st.CreateProvider(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	for _, badName := range []string{"bad\nname", "bad\rname", "bad\r\nname", "bad\n", "\rbad", "   "} {
+		bad := p
+		bad.Name = badName
+		if _, err := st.UpdateProvider(ctx, bad); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("UpdateProvider(%q): %v, want ErrInvalid", badName, err)
+		}
+	}
+
+	// Simulate a legacy row whose name contains CRLF before validation existed.
+	if err := st.ExecForTest(ctx, `
+		INSERT INTO providers (id, type, name, endpoints, region_name, fingerprint)
+		VALUES ('legacy-nl', 'fake', E'Legacy\r\nProvider', ARRAY['https://legacy.example:5000'], '', 'fp-legacy')`); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := st.GetProvider(ctx, "legacy-nl")
+	if err != nil || legacy.Name != "Legacy\r\nProvider" {
+		t.Fatalf("GetProvider(legacy-nl) = %+v, %v", legacy, err)
+	}
+	if _, err := st.UpdateProvider(ctx, legacy); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("UpdateProvider(legacy-nl with CRLF name) = %v, want ErrInvalid", err)
+	}
+	if err := st.DeleteProvider(ctx, "legacy-nl"); err != nil {
+		t.Fatalf("DeleteProvider(legacy-nl): %v", err)
+	}
+	if _, err := st.GetProvider(ctx, "legacy-nl"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("legacy-nl survived DeleteProvider: %v", err)
+	}
+}
+
 func TestProjectMappings(t *testing.T) {
 	st := storetest.New(t)
 	ctx := context.Background()

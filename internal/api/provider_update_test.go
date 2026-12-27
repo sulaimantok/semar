@@ -47,7 +47,7 @@ func TestUpdateProvider(t *testing.T) {
 
 	// Pointing at another provider's cloud is a conflict, not a merge.
 	a.expect(a.call("PATCH", "/api/v1/providers/os-a", `{"endpoints":["https://keystone-b.example.com:5000/v3"]}`), http.StatusConflict, nil)
-	for _, body := range []string{`{}`, `{"name":"  "}`, `{"siteId":"Not Valid"}`, `{"endpoints":["keystone"]}`, `{"endpoints":[]}`} {
+	for _, body := range []string{`{}`, `{"name":"  "}`, `{"name":"bad\nname"}`, `{"name":"bad\rname"}`, `{"name":"bad\r\nname"}`, `{"name":"bad\n"}`, `{"name":"\rbad"}`, `{"siteId":"Not Valid"}`, `{"endpoints":["keystone"]}`, `{"endpoints":[]}`} {
 		a.expect(a.call("PATCH", "/api/v1/providers/os-a", body), http.StatusBadRequest, nil)
 	}
 	a.expect(a.call("PATCH", "/api/v1/providers/os-a", `{"siteId":"missing"}`), http.StatusUnprocessableEntity, nil)

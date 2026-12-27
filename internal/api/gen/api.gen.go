@@ -547,8 +547,10 @@ type ProviderCreate struct {
 	Endpoints []string `json:"endpoints"`
 
 	// Id Examples: os-jkt
-	Id   EntityId `json:"id"`
-	Name string   `json:"name"`
+	Id EntityId `json:"id"`
+
+	// Name Display name; must not contain CR/LF line breaks or only whitespace (including U+0085 and U+FEFF).
+	Name string `json:"name"`
 
 	// RegionName OpenStack region; empty for Proxmox.
 	RegionName *string `json:"regionName,omitempty"`
@@ -574,9 +576,11 @@ type ProviderType string
 
 // ProviderUpdate defines model for ProviderUpdate.
 type ProviderUpdate struct {
-	Endpoints  *[]string `json:"endpoints,omitempty"`
-	Name       *string   `json:"name,omitempty"`
-	RegionName *string   `json:"regionName,omitempty"`
+	Endpoints *[]string `json:"endpoints,omitempty"`
+
+	// Name Display name; must not contain CR/LF line breaks or only whitespace (including U+0085 and U+FEFF).
+	Name       *string `json:"name,omitempty"`
+	RegionName *string `json:"regionName,omitempty"`
 
 	// SiteId Site ID; an empty string removes the provider from its site.
 	SiteId *string `json:"siteId,omitempty"`

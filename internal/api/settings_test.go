@@ -200,6 +200,18 @@ func TestSettingsProviders(t *testing.T) {
 
 	a.expect(a.call("POST", "/api/v1/providers", `{"id":"bad-ep","type":"proxmox","name":"x","endpoints":["pve1:8006"]}`), 400, nil)
 	a.expect(a.call("POST", "/api/v1/providers", `{"id":"bad-type","type":"vmware","name":"x","endpoints":["https://x"]}`), 400, nil)
+	for _, body := range []string{
+		`{"id":"bad-nl","type":"proxmox","name":"bad\nname","endpoints":["https://pve2:8006"]}`,
+		`{"id":"bad-cr","type":"proxmox","name":"bad\rname","endpoints":["https://pve2:8006"]}`,
+		`{"id":"bad-crlf","type":"proxmox","name":"bad\r\nname","endpoints":["https://pve2:8006"]}`,
+		`{"id":"bad-trail","type":"proxmox","name":"bad\n","endpoints":["https://pve2:8006"]}`,
+	} {
+		var prob gen.Problem
+		a.expect(a.call("POST", "/api/v1/providers", body), 400, &prob)
+		if prob.Detail == nil || !strings.Contains(*prob.Detail, "newline") {
+			t.Fatalf("%s: detail = %v, want newline validation error", body, prob.Detail)
+		}
+	}
 	a.expect(a.call("POST", "/api/v1/providers", `{"id":"no-site","type":"proxmox","name":"x","siteId":"nowhere","endpoints":["https://pve1:8006"]}`), 422, nil)
 
 	var got gen.Provider

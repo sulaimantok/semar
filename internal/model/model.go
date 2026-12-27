@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sulaimantok/semar/internal/driver/contract"
 )
@@ -22,6 +23,29 @@ var validID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 func ValidateID(kind, id string) error {
 	if !validID.MatchString(id) {
 		return fmt.Errorf("invalid %s id %q: use 1-63 lowercase letters, digits or '-', starting with a letter or digit", kind, id)
+	}
+	return nil
+}
+
+// isProviderNameSpace matches the union of Go unicode.IsSpace and ECMAScript
+// whitespace (including U+0085 and U+FEFF) so Go, web, and OpenAPI agree.
+func isProviderNameSpace(r rune) bool {
+	return unicode.IsSpace(r) || r == '\ufeff'
+}
+
+// TrimProviderName trims leading and trailing provider-name whitespace.
+func TrimProviderName(name string) string {
+	return strings.TrimFunc(name, isProviderNameSpace)
+}
+
+// ValidateProviderName rejects CR/LF line breaks and whitespace-only names so
+// provider names stay safe in single-line inputs, confirmations, and logs.
+func ValidateProviderName(name string) error {
+	if strings.ContainsAny(name, "\r\n") {
+		return errors.New("provider name must not contain newline characters")
+	}
+	if TrimProviderName(name) == "" {
+		return errors.New("provider name is required")
 	}
 	return nil
 }

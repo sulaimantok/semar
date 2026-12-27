@@ -11,6 +11,7 @@ import { CREDENTIAL_PURPOSES, SECRET_FIELDS } from "../../../../constants/settin
 import { useDeleteCredential, usePutCredential } from "../../../../hooks/use-settings-mutations";
 import { useCredentials } from "../../../../hooks/use-settings-queries";
 import type { ICredential, ICredentialPurpose, IProvider } from "../../../../services/settings-service";
+import { formatProviderNameForDisplay } from "../../../../utils/provider-name";
 
 import { credentialsSectionStyles as styles } from "./credentials-section.styles";
 
@@ -356,6 +357,7 @@ function RemoveCredentialForm({
   const warningId = useId();
   const inputId = useId();
   const matches = typed === targetKey;
+  const providerName = formatProviderNameForDisplay(provider.name);
   const showProviderId = provider.id !== provider.name;
 
   useEffect(() => {
@@ -387,7 +389,7 @@ function RemoveCredentialForm({
       onKeyDown={onKeyDown}
     >
       <h4 id={titleId} className={styles.dangerBoxTitle}>
-        Delete {targetKey} credential from {provider.name}
+        Delete {targetKey} credential from {providerName}
         {showProviderId && <span className={styles.providerIdTag}>{provider.id}</span>}
       </h4>
       <p id={warningId} className={styles.dangerBoxText}>
@@ -397,7 +399,7 @@ function RemoveCredentialForm({
         <div className={styles.dangerMetaRow}>
           <dt className={styles.dangerMetaLabel}>Provider</dt>
           <dd className={styles.dangerMetaValue}>
-            <span>{provider.name}</span>
+            <span>{providerName}</span>
             {showProviderId && <span className={styles.providerIdTag}>{provider.id}</span>}
           </dd>
         </div>

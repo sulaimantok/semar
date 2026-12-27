@@ -106,6 +106,9 @@ func (s *Store) CreateProvider(ctx context.Context, p model.Provider) (model.Pro
 	if err := model.ValidateID("provider", p.ID); err != nil {
 		return model.Provider{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	if err := model.ValidateProviderName(p.Name); err != nil {
+		return model.Provider{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	if len(p.Capabilities) == 0 {
 		p.Capabilities = json.RawMessage(`{}`)
 	}
@@ -133,6 +136,9 @@ func (s *Store) CreateProvider(ctx context.Context, p model.Provider) (model.Pro
 // since the new address has not been verified yet. Moving onto another
 // provider's fingerprint fails with ErrConflict.
 func (s *Store) UpdateProvider(ctx context.Context, p model.Provider) (model.Provider, error) {
+	if err := model.ValidateProviderName(p.Name); err != nil {
+		return model.Provider{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	row := s.pool.QueryRow(ctx, `
 		UPDATE providers SET
 		  name = $2, site_id = $3, endpoints = $4, region_name = $5, fingerprint = $6, tls_fingerprint = $7,

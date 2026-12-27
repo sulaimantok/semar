@@ -9,6 +9,7 @@ import { ApiErrorAlert } from "../../components/api-error-alert";
 import { useDeleteProvider } from "../../hooks/use-settings-mutations";
 import { useProvider, useSites, useSyncStatus } from "../../hooks/use-settings-queries";
 import type { IDeniedList } from "../../services/settings-service";
+import { formatProviderNameForDisplay } from "../../utils/provider-name";
 
 import { ConnectionCard } from "./components/connection-card";
 import { CredentialsSection } from "./components/credentials-section";
@@ -70,6 +71,7 @@ export function ProviderDetailPage() {
   }
 
   const site = p.siteId ? (sites.data?.find((s) => s.id === p.siteId)?.name ?? p.siteId) : undefined;
+  const displayName = formatProviderNameForDisplay(p.name);
 
   return (
     <div className={styles.section}>
@@ -77,7 +79,7 @@ export function ProviderDetailPage() {
         ← Providers
       </Link>
       <div className={styles.titleRow}>
-        <h2 className={styles.title}>{p.name}</h2>
+        <h2 className={styles.title}>{displayName}</h2>
         {isAdmin && (
           <div className={styles.titleActions}>
             {!editing && (
