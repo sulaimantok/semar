@@ -124,13 +124,13 @@ Sessions close after `SEMAR_CONSOLE_IDLE_TIMEOUT` without traffic, after `SEMAR_
 
 ## Changing a provider
 
-Edit a provider in place with **Edit** on its page or `PATCH /api/v1/providers/{id}`. Do not register it twice. Its ID and type are fixed, and it cannot be pointed at another provider's cloud. Changing endpoints or region clears the last connection check. Moving it to another site moves its schedule to that site's worker within one `SEMAR_SCHEDULE_RECONCILE_INTERVAL`.
+Edit a provider in place with **Edit** on its page or `PATCH /api/v1/providers/{id}`. Do not register it twice. Its ID and type are fixed, and it cannot be pointed at another provider's cloud. Provider names cannot contain line breaks (`\r` or `\n`) or only whitespace (including `U+0085` and `U+FEFF`) on create or update; an older provider whose name has line breaks must be renamed to a single line before saving other edits. Changing endpoints or region clears the last connection check. Moving it to another site moves its schedule to that site's worker within one `SEMAR_SCHEDULE_RECONCILE_INTERVAL`.
 
 **Check connection**, or `POST /api/v1/providers/{id}/validate`, asks the cloud for its identity and highest API versions and records them. Two providers can never share a cloud identity, which also catches one cloud registered under two URLs. Provider error details go to the server log. Clients only see the kind of error: refused credentials, unreachable, or timeout. The check does not list any inventory, so it can pass with a role that may not read every list.
 
 ### Removing a provider
 
-**Remove provider** on its page asks you to type the provider's name first. `DELETE /api/v1/providers/{id}` does not ask. Both permanently delete the provider and everything SEMAR recorded about it: credentials, project mappings, role bindings for that provider, resources, their change history, and sync status. Nothing at the cloud changes.
+**Remove provider** on its page asks you to type the provider's name first. Names containing backslashes or legacy line breaks are displayed and matched with `\`, `\r`, and `\n` escaped as `\\`, `\r`, and `\n`, so a real newline (shown as `A\nB`) never collides with a literal backslash sequence (shown as `A\\nB`); type the escaped text shown in the prompt to remove it. `DELETE /api/v1/providers/{id}` does not ask. Both permanently delete the provider and everything SEMAR recorded about it: credentials, project mappings, role bindings for that provider, resources, their change history, and sync status. Nothing at the cloud changes.
 
 - The audit log keeps every event, including the removal.
 - A sync that is still running cannot save anything afterwards. An open console closes within a minute.

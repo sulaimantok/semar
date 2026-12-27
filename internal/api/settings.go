@@ -352,8 +352,11 @@ func (s *server) createProvider(ctx context.Context, body *gen.ProviderCreate) (
 	if err != nil {
 		return model.Provider{}, err
 	}
-	if body == nil || strings.TrimSpace(body.Name) == "" {
+	if body == nil {
 		return model.Provider{}, badRequest("name is required")
+	}
+	if err := model.ValidateProviderName(body.Name); err != nil {
+		return model.Provider{}, badRequest("%s", err.Error())
 	}
 	if !body.Type.Valid() {
 		return model.Provider{}, badRequest("type must be one of openstack, proxmox, fake")
@@ -361,7 +364,7 @@ func (s *server) createProvider(ctx context.Context, body *gen.ProviderCreate) (
 	p := model.Provider{
 		ID:        body.Id,
 		Type:      contract.ProviderType(body.Type),
-		Name:      strings.TrimSpace(body.Name),
+		Name:      model.TrimProviderName(body.Name),
 		Endpoints: body.Endpoints,
 	}
 	if body.SiteId != nil {
@@ -413,9 +416,10 @@ func (s *server) updateProvider(ctx context.Context, id string, body *gen.Provid
 		return model.Provider{}, err
 	}
 	if body.Name != nil {
-		if p.Name = strings.TrimSpace(*body.Name); p.Name == "" {
-			return model.Provider{}, badRequest("name must not be empty")
+		if err := model.ValidateProviderName(*body.Name); err != nil {
+			return model.Provider{}, badRequest("%s", err.Error())
 		}
+		p.Name = model.TrimProviderName(*body.Name)
 	}
 	if body.SiteId != nil {
 		// The generated server does not enforce the pattern.

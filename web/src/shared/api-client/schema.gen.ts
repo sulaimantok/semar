@@ -824,6 +824,7 @@ export interface components {
         ProviderCreate: {
             id: components["schemas"]["EntityId"];
             type: components["schemas"]["ProviderType"];
+            /** @description Display name; must not contain CR/LF line breaks or only whitespace (including U+0085 and U+FEFF). */
             name: string;
             siteId?: components["schemas"]["EntityId"];
             /** @description Keystone URL, or the API URLs of every node of one PVE cluster. */
@@ -839,6 +840,7 @@ export interface components {
             tlsFingerprint?: string;
         };
         ProviderUpdate: {
+            /** @description Display name; must not contain CR/LF line breaks or only whitespace (including U+0085 and U+FEFF). */
             name?: string;
             /** @description Site ID; an empty string removes the provider from its site. */
             siteId?: string;

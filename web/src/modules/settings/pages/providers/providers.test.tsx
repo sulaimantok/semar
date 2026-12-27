@@ -95,4 +95,40 @@ describe("ProvidersPage", () => {
       }),
     );
   });
+
+  it("displays legacy line breaks and literal backslash sequences distinctly", async () => {
+    stubApi({
+      "GET /api/v1/auth/me": () => json(200, viewer),
+      "GET /api/v1/providers": () =>
+        json(200, {
+          items: [
+            { ...provider, id: "p-lf", name: "A\nB" },
+            { ...provider, id: "p-lit", name: "A\\nB" },
+            { ...provider, id: "p-crlf", name: "PVE\r\nLab" },
+          ],
+        }),
+      "GET /api/v1/sites": () => json(200, { items: [] }),
+    });
+    renderRoutes([{ path: "/settings/providers", element: <ProvidersPage /> }], "/settings/providers");
+
+    expect((await screen.findByRole("link", { name: "A\\nB" })).getAttribute("href")).toBe("/settings/providers/p-lf");
+    expect(screen.getByRole("link", { name: "A\\\\nB" }).getAttribute("href")).toBe("/settings/providers/p-lit");
+    expect(screen.getByRole("link", { name: "PVE\\r\\nLab" }).getAttribute("href")).toBe("/settings/providers/p-crlf");
+  });
+
+  it("rejects whitespace-only provider names before calling the API", async () => {
+    const createSpy = vi.fn();
+    stub(admin, createSpy);
+    renderRoutes([{ path: "/settings/providers", element: <ProvidersPage /> }], "/settings/providers");
+
+    await screen.findByText("Register a provider");
+    fireEvent.change(screen.getByLabelText(/^ID/), { target: { value: "pve-ws" } });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "   " } });
+    fireEvent.change(screen.getByLabelText(/^Type/), { target: { value: "proxmox" } });
+    fireEvent.change(screen.getByLabelText(/^Endpoints/), { target: { value: "https://pve1.example.com:8006" } });
+    fireEvent.click(screen.getByRole("button", { name: "Register provider" }));
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(/required/);
+    expect(createSpy).not.toHaveBeenCalled();
+  });
 });

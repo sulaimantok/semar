@@ -30,4 +30,6 @@ export const settingsUi = {
   link: "inline-flex min-h-11 items-center font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent",
   empty: "rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted",
   success: "rounded-md border border-ok/40 bg-ok/10 px-3 py-2 text-sm",
+  fieldError:
+    "min-w-0 break-words [overflow-wrap:anywhere] rounded-md border border-red-700 bg-red-50 px-3 py-2 text-sm text-red-900 sm:col-span-2 dark:border-red-400 dark:bg-red-950/60 dark:text-red-100",
 } as const;

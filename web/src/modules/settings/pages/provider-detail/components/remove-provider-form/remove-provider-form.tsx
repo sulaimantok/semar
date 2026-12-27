@@ -1,6 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { ApiErrorAlert } from "../../../../components/api-error-alert";
+import {
+  formatProviderNameForDisplay,
+  hasLineBreak,
+  matchesProviderConfirmation,
+} from "../../../../utils/provider-name";
 
 import { removeProviderFormStyles as styles } from "./remove-provider-form.styles";
 
@@ -19,8 +24,16 @@ export function RemoveProviderForm({ id, name, isPending, error, onRemove, onCan
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const warningId = useId();
+  const hintId = useId();
   const inputId = useId();
-  const matches = typed === name;
+  const containsLineBreaks = hasLineBreak(name);
+  const confirmText = formatProviderNameForDisplay(name);
+  const isEscaped = confirmText !== name;
+  const matches = matchesProviderConfirmation(name, typed);
+  const describedBy = isEscaped ? `${warningId} ${hintId}` : warningId;
+  const escapeHint = containsLineBreaks
+    ? "This legacy provider name contains line breaks, shown as \\r and \\n (literal backslashes as \\\\). Type it exactly as shown above."
+    : "Backslashes in this provider name are doubled (\\\\) so confirmation stays unambiguous. Type it exactly as shown above.";
 
   // Also after a failed attempt, when the button that had focus was disabled.
   useEffect(() => inputRef.current?.focus(), [error]);
@@ -46,7 +59,7 @@ export function RemoveProviderForm({ id, name, isPending, error, onRemove, onCan
       onKeyDown={onKeyDown}
     >
       <h3 id={titleId} className={styles.title}>
-        This removes {name} from SEMAR for good
+        This removes {confirmText} from SEMAR for good
       </h3>
       <p id={warningId}>
         Its credentials, mappings, roles, resources, and history are deleted and cannot be restored without a database
@@ -54,15 +67,20 @@ export function RemoveProviderForm({ id, name, isPending, error, onRemove, onCan
       </p>
       <div className={styles.field}>
         <label htmlFor={inputId} className={styles.label}>
-          Type <span className={styles.name}>{name}</span> to continue
+          Type <span className={styles.name}>{confirmText}</span> to continue
         </label>
+        {isEscaped && (
+          <p id={hintId} className={styles.hint}>
+            {escapeHint}
+          </p>
+        )}
         <input
           ref={inputRef}
           id={inputId}
           className={styles.input}
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
-          aria-describedby={warningId}
+          aria-describedby={describedBy}
           autoComplete="off"
           autoCapitalize="none"
           autoCorrect="off"
@@ -72,7 +90,7 @@ export function RemoveProviderForm({ id, name, isPending, error, onRemove, onCan
       <ApiErrorAlert error={error} />
       <div className={styles.actions}>
         <button type="submit" className={styles.submit} disabled={!matches || isPending}>
-          {isPending ? "Removing…" : `Remove ${name}`}
+          {isPending ? "Removing…" : `Remove ${confirmText}`}
         </button>
         <button type="button" className={styles.cancel} onClick={onCancel}>
           Cancel

@@ -1,6 +1,11 @@
 package model
 
 import (
+	"encoding/json"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/sulaimantok/semar/internal/driver/contract"
@@ -17,6 +22,93 @@ func TestValidateID(t *testing.T) {
 			t.Errorf("ValidateID(%q) accepted", bad)
 		}
 	}
+}
+
+func TestValidateProviderName(t *testing.T) {
+	type testCase struct {
+		Name    string `json:"name"`
+		Valid   bool   `json:"valid"`
+		Trimmed string `json:"trimmed"`
+		Reason  string `json:"reason"`
+	}
+	raw, err := os.ReadFile("../../api/testdata/provider_name_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []testCase
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := os.ReadFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	patterns := extractOpenAPIProviderNamePatterns(t, string(spec))
+	if len(patterns) != 2 || patterns[0] != patterns[1] {
+		t.Fatalf("expected matching ProviderCreate/ProviderUpdate name patterns, got %q", patterns)
+	}
+	re, err := regexp.Compile(patterns[0])
+	if err != nil {
+		t.Fatalf("compile OpenAPI pattern: %v", err)
+	}
+
+	for _, tc := range cases {
+		err := ValidateProviderName(tc.Name)
+		if tc.Valid {
+			if err != nil {
+				t.Errorf("ValidateProviderName(%q) = %v, want nil", tc.Name, err)
+			}
+			if got := TrimProviderName(tc.Name); got != tc.Trimmed {
+				t.Errorf("TrimProviderName(%q) = %q, want %q", tc.Name, got, tc.Trimmed)
+			}
+			if !re.MatchString(tc.Name) {
+				t.Errorf("OpenAPI pattern rejected valid name %q", tc.Name)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("ValidateProviderName(%q) accepted, want %s error", tc.Name, tc.Reason)
+		} else if !strings.Contains(err.Error(), tc.Reason) {
+			t.Errorf("ValidateProviderName(%q) = %q, want substring %q", tc.Name, err.Error(), tc.Reason)
+		}
+		if re.MatchString(tc.Name) {
+			t.Errorf("OpenAPI pattern accepted invalid name %q", tc.Name)
+		}
+	}
+}
+
+func extractOpenAPIProviderNamePatterns(t *testing.T, spec string) []string {
+	t.Helper()
+	var patterns []string
+	var schema string
+	inName := false
+	for _, line := range strings.Split(spec, "\n") {
+		switch line {
+		case "    ProviderCreate:", "    ProviderUpdate:":
+			schema = strings.TrimSuffix(strings.TrimSpace(line), ":")
+			inName = false
+		case "        name:":
+			if schema != "" {
+				inName = true
+			}
+		default:
+			if strings.HasPrefix(line, "    ") && !strings.HasPrefix(line, "      ") && strings.TrimSpace(line) != "" {
+				schema = ""
+				inName = false
+			} else if strings.HasPrefix(line, "        ") && !strings.HasPrefix(line, "          ") && strings.TrimSpace(line) != "" {
+				inName = false
+			}
+			if inName && strings.HasPrefix(line, "          pattern: ") {
+				quoted := strings.TrimPrefix(line, "          pattern: ")
+				unquoted, err := strconv.Unquote(quoted)
+				if err != nil {
+					t.Fatalf("%s name pattern unquote failed: %v", schema, err)
+				}
+				patterns = append(patterns, unquoted)
+			}
+		}
+	}
+	return patterns
 }
 
 func TestProviderFingerprintIsNormalised(t *testing.T) {
