@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { canOperate, useMe } from "@/modules/auth";
 import { ApiError } from "@/shared/api-client";
 import { cn } from "@/shared/utils/cn";
+import { formatAge } from "@/shared/utils/format";
 
 import { useVmPower } from "../../hooks/use-vm-power";
 import type { IPowerAction, IResource, IVmPowerResult } from "../../services/compute-service";
@@ -110,11 +111,17 @@ function confirmCopy(action: IConfirmAction, vmLabel: string): { title: string; 
   };
 }
 
+export interface IVmPowerControlsProps {
+  resource: IResource;
+  providerName?: string;
+  projectName?: string;
+}
+
 /**
  * Day-2 VM power controls (`Start`, `Stop`, `Reboot`) for authorized Operators
  * and Admins on non-orphaned VMs.
  */
-export function VmPowerControls({ resource }: { resource: IResource }) {
+export function VmPowerControls({ resource, providerName, projectName }: IVmPowerControlsProps) {
   const me = useMe();
   const power = useVmPower();
   const vmKey = `${resource.providerId}:${resource.externalId}`;
@@ -267,6 +274,10 @@ export function VmPowerControls({ resource }: { resource: IResource }) {
   }
 
   const dialogContent = activeConfirm ? confirmCopy(activeConfirm.action, activeConfirm.vmLabel) : null;
+  const scopeProvider = providerName || resource.providerId;
+  const showProviderId = Boolean(providerName && providerName !== resource.providerId);
+  const scopeProject = projectName || resource.projectId || "unassigned";
+  const showProjectId = Boolean(projectName && resource.projectId && projectName !== resource.projectId);
   const requestId =
     visibleFeedback?.kind === "error" && visibleFeedback.error instanceof ApiError
       ? visibleFeedback.error.requestId
@@ -372,6 +383,38 @@ export function VmPowerControls({ resource }: { resource: IResource }) {
             <p id={dialogDescId} className={styles.dialogDescription}>
               {dialogContent.description}
             </p>
+            <dl className={styles.dialogScope} aria-label="Target scope">
+              <div className={styles.dialogScopeRow}>
+                <dt className={styles.dialogScopeLabel}>Provider</dt>
+                <dd className={styles.dialogScopeValue}>
+                  <span>{scopeProvider}</span>
+                  {showProviderId && <span className={styles.dialogScopeId}>{resource.providerId}</span>}
+                </dd>
+              </div>
+              <div className={styles.dialogScopeRow}>
+                <dt className={styles.dialogScopeLabel}>Project</dt>
+                <dd className={styles.dialogScopeValue}>
+                  <span>{scopeProject}</span>
+                  {showProjectId && <span className={styles.dialogScopeId}>{resource.projectId}</span>}
+                </dd>
+              </div>
+              {resource.externalScope && (
+                <div className={styles.dialogScopeRow}>
+                  <dt className={styles.dialogScopeLabel}>External scope</dt>
+                  <dd className={cn(styles.dialogScopeValue, styles.dialogScopeMono)}>{resource.externalScope}</dd>
+                </div>
+              )}
+              <div className={styles.dialogScopeRow}>
+                <dt className={styles.dialogScopeLabel}>VM ID</dt>
+                <dd className={cn(styles.dialogScopeValue, styles.dialogScopeMono)}>{resource.externalId}</dd>
+              </div>
+              <div className={styles.dialogScopeRow}>
+                <dt className={styles.dialogScopeLabel}>Last observed</dt>
+                <dd className={cn(styles.dialogScopeValue, styles.dialogScopeNumeric)} title={resource.observedAt}>
+                  {formatAge(resource.observedAt)}
+                </dd>
+              </div>
+            </dl>
             <div className={styles.dialogActions}>
               <button
                 ref={cancelButtonRef}

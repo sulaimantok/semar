@@ -2,6 +2,8 @@
 
 - **Route:** `/compute`
 - **Permissions:** signed in; the API returns only VMs the caller's role bindings allow (unassigned VMs for global admin/operator only)
-- **Data:** `useVmPages(filter)` → `GET /api/v1/resources?kind=vm` with the global Site / Project filter plus the page's Provider and Arch filters (cursor pagination, background refresh every 60 s); `useProviders()`, `useSiteOptions()`, `useProjectOptions()` for names
-- **Filters:** every active filter is shown as a removable chip; removing a global one also clears it in the filter bar
-- **Shows:** data age per row ("Updated"), not a real-time claim (roadmap §3.6)
+- **Data:** `useVmPages(filter)` → `GET /api/v1/resources?kind=vm` with URL-synced Site / Project, Provider, Arch, Status, and search `q` filters (server-side search across all authorized VMs before cursor pagination; request cancellation via `AbortSignal` and per-filter query keys prevent stale responses; background refresh every 60 s); `useCapacity(...)` for partial/unknown inventory status; `useProviders()`, `useSiteOptions()`, `useProjectOptions()` for names
+- **Filters:** supports reload and Back/Forward via URL query parameters (`q`, `status`, `providerId`, `arch`, `siteId`, `projectId`); every active filter renders as a removable chip alongside a Clear all action; removing Site or Project also clears it in the global filter bar; opening `/compute` from the menu keeps the current Site / Project
+- **Shows:** status as of the last provider sync with data age per row ("Updated"), not a real-time claim (roadmap §3.6); distinct indicator for `unknown` VM status and amber partial/unknown banner when a provider refused its VM list; desktop renders a semantic 10-column table and narrow viewports (`<= 767px`) switch to a semantic list where each VM shows name, status, age, and an expandable Details panel without horizontal page scroll.
+- **Search:** the 250 ms debounce changes only `q` on the latest URL, so filters changed meanwhile survive, and Back cancels a pending debounce; the 255-character limit counts Unicode code points, like the API
+- **Empty results:** "No virtual machines match" needs both a successful list and a complete capacity summary; pending, partial, unknown, denied, and error each have their own state

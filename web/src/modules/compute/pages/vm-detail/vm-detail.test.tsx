@@ -56,8 +56,12 @@ describe("VmDetailPage", () => {
       }),
     );
     expect(await screen.findByRole("heading", { name: "web-1" })).toBeTruthy();
+    const context = screen.getByLabelText("VM target and freshness");
+    expect(await within(context).findByText("PVE Lab")).toBeTruthy();
+    expect(await within(context).findByText("Payment")).toBeTruthy();
+    expect(within(context).getByText(/s ago$/)).toBeTruthy();
     expect(await screen.findByText("Site A")).toBeTruthy();
-    expect(await screen.findByText("Payment")).toBeTruthy();
+    expect(screen.getAllByText("Payment").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("8 GiB")).toBeTruthy();
     expect(screen.getByText("192.0.2.10")).toBeTruthy();
     expect(screen.getByText("updated")).toBeTruthy();
@@ -157,8 +161,18 @@ describe("VmDetailPage", () => {
       },
     );
 
+    expect(await screen.findByRole("link", { name: "VNC console" })).toBeTruthy();
+    const context = screen.getByLabelText("VM target and freshness");
+    const powerHeading = screen.getByRole("heading", { name: "Power controls" });
+    expect(context.compareDocumentPosition(powerHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("PVE Lab")).toBeTruthy();
+    expect(within(dialog).getByText("pve-lab")).toBeTruthy();
+    expect(within(dialog).getByText("Payment")).toBeTruthy();
+    expect(within(dialog).getByText("payment")).toBeTruthy();
+    expect(within(dialog).getByText("pool:payment")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm Stop" }));
 
     const alert = await screen.findByRole("alert");

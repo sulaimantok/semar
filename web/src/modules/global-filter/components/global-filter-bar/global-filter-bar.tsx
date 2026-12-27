@@ -1,3 +1,4 @@
+import { Folder, MapPin } from "lucide-react";
 import { useEffect } from "react";
 
 import { cn } from "@/shared/utils/cn";
@@ -26,38 +27,44 @@ export function GlobalFilterBar() {
 
   return (
     <div className={styles.root} role="search" aria-label="Global filter">
-      <label className={styles.label} htmlFor="global-site">
-        Site
-      </label>
-      <select
-        id="global-site"
-        className={cn(styles.select, siteId && styles.selectActive)}
-        value={siteId ?? ""}
-        onChange={(e) => set({ siteId: e.target.value || undefined })}
-      >
-        <option value="">All sites</option>
-        {(sites.data ?? []).map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.name}
-          </option>
-        ))}
-      </select>
-      <label className={styles.label} htmlFor="global-project">
-        Project
-      </label>
-      <select
-        id="global-project"
-        className={cn(styles.select, projectId && styles.selectActive)}
-        value={projectId ?? ""}
-        onChange={(e) => set({ projectId: e.target.value || undefined })}
-      >
-        <option value="">All projects</option>
-        {(projects.data ?? []).map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
+      <div className={styles.field}>
+        <label className={styles.label} htmlFor="global-site">
+          <MapPin className={styles.labelIcon} aria-hidden="true" />
+          Site
+        </label>
+        <select
+          id="global-site"
+          className={cn(styles.select, siteId && styles.selectActive)}
+          value={siteId ?? ""}
+          onChange={(e) => set({ siteId: e.target.value || undefined })}
+        >
+          <option value="">All sites</option>
+          {(sites.data ?? []).map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className={styles.field}>
+        <label className={styles.label} htmlFor="global-project">
+          <Folder className={styles.labelIcon} aria-hidden="true" />
+          Project
+        </label>
+        <select
+          id="global-project"
+          className={cn(styles.select, projectId && styles.selectActive)}
+          value={projectId ?? ""}
+          onChange={(e) => set({ projectId: e.target.value || undefined })}
+        >
+          <option value="">All projects</option>
+          {(projects.data ?? []).map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className={styles.statusSlot}>
         {isActive && (
           <>

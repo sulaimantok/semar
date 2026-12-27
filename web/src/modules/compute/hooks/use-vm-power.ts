@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { getAuthSessionGeneration } from "@/modules/auth";
 import { ApiError } from "@/shared/api-client";
 
 import { powerVm, type IPowerAction, type IResourceDetail } from "../services/compute-service";
@@ -21,23 +22,26 @@ export function useVmPower() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    onMutate: () => ({ authGeneration: getAuthSessionGeneration() }),
     mutationFn: ({ providerId, externalId, action }: IVmPowerVariables) =>
       powerVm(providerId, externalId, action),
-    onSuccess: (result, vars) => {
+    onSuccess: (result, vars, context) => {
+      if (context && context.authGeneration !== getAuthSessionGeneration()) return;
       queryClient.setQueryData<IResourceDetail | null>(
         computeKeys.vm(vars.providerId, vars.externalId),
         (prev) => (prev ? { ...prev, resource: { ...prev.resource, status: result.status } } : prev),
       );
-      // Skip detail keys so the freshly updated VM detail cache is not overwritten by a stale refetch.
+      // Skip detail keys (index 3 after module + session scope) so the fresh detail cache stays intact.
       void queryClient.invalidateQueries({
         queryKey: computeKeys.vms(),
-        predicate: (q) => q.queryKey[2] !== "detail",
+        predicate: (q) => q.queryKey[3] !== "detail",
       });
       void queryClient.invalidateQueries({
-        queryKey: [...computeKeys.all, "capacity"],
+        queryKey: computeKeys.capacities(),
       });
     },
-    onError: (err, vars) => {
+    onError: (err, vars, context) => {
+      if (context && context.authGeneration !== getAuthSessionGeneration()) return;
       if (err instanceof ApiError && err.status === 409) {
         void queryClient.invalidateQueries({
           queryKey: computeKeys.vm(vars.providerId, vars.externalId),

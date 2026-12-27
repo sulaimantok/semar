@@ -6,6 +6,11 @@ export const vmDetailStyles = {
   title: "text-2xl font-semibold tracking-tight break-words [overflow-wrap:anywhere]",
   subtitle: "font-mono text-xs text-muted break-words [overflow-wrap:anywhere]",
   headerActions: "flex flex-wrap items-center gap-2",
+  contextStrip:
+    "flex w-full min-w-0 flex-wrap items-baseline gap-x-6 gap-y-2 rounded-lg border border-border bg-panel px-4 py-2.5 text-sm",
+  contextItem: "flex min-w-0 items-baseline gap-1.5",
+  contextLabel: "shrink-0 text-xs font-medium uppercase tracking-wider text-muted",
+  contextValue: "min-w-0 break-words [overflow-wrap:anywhere] font-medium text-text",
   consoleLink:
     "ui-action inline-flex min-h-11 items-center rounded-md border border-border bg-panel px-3 py-1.5 text-sm hover:bg-surface focus-visible:outline-2 focus-visible:outline-accent",
   status: "inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-border px-3 py-1 text-sm font-medium",

@@ -1,8 +1,10 @@
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { json, problem, renderRoutes, stubApi } from "@/shared/test/render";
 
+import { CredentialsSection } from "./components/credentials-section";
 import { ProviderDetailPage } from "./provider-detail";
 
 const admin = { username: "admin", roles: [{ role: "admin" }] };
@@ -226,5 +228,232 @@ describe("ProviderDetailPage", () => {
     expect(await screen.findByText(/Not checked since/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Check connection" })).toBeNull();
+  });
+
+  it("confirms credential deletion inline with typed key, visible provider id, inline error retention, and focus restore", async () => {
+    let attempts = 0;
+    let deletedQuery = "";
+    let items = [credential];
+    render(admin, {
+      "GET /api/v1/providers/pve-lab/credentials": () => json(200, { items }),
+      "DELETE /api/v1/providers/pve-lab/credentials": (req) => {
+        attempts += 1;
+        deletedQuery = new URL(req.url).search;
+        if (attempts === 1) {
+          return problem(500, "Internal Server Error", "could not delete credential right now");
+        }
+        items = [];
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    const deleteBtn = await screen.findByRole("button", { name: "Delete discovery credential for provider" });
+    const table = deleteBtn.closest("table")!;
+    expect(table.querySelectorAll("thead th")).toHaveLength(6);
+    expect(deleteBtn.closest("tr")!.querySelectorAll("td")).toHaveLength(6);
+
+    deleteBtn.focus();
+    fireEvent.click(deleteBtn);
+
+    // Inline danger box, never a modal dialog.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(deleteBtn.getAttribute("aria-expanded")).toBe("true");
+    const form = document.getElementById(deleteBtn.getAttribute("aria-controls")!)!;
+    expect(form.closest("td")?.getAttribute("colspan")).toBe("6");
+    expect(within(form).getAllByText("pve-lab").length).toBeGreaterThanOrEqual(1);
+    expect(within(form).getByText("discovery")).toBeTruthy();
+    expect(within(form).getByText("provider")).toBeTruthy();
+    expect(form.textContent).toMatch(/stops future inventory syncs/i);
+    expect(form.textContent).not.toContain("s3cret");
+
+    const input = within(form).getByLabelText("Type discovery:provider to continue") as HTMLInputElement;
+    const submitBtn = within(form).getByRole("button", { name: "Delete discovery:provider" }) as HTMLButtonElement;
+    expect(document.activeElement).toBe(input);
+    expect(submitBtn.disabled).toBe(true);
+
+    // Escape closes inline box and restores focus without deleting.
+    fireEvent.change(input, { target: { value: "discovery:provider" } });
+    expect(submitBtn.disabled).toBe(false);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByLabelText("Type discovery:provider to continue")).toBeNull();
+    expect(document.activeElement).toBe(deleteBtn);
+    expect(attempts).toBe(0);
+
+    // Reopen: input cleared, wrong value stays disabled.
+    fireEvent.click(deleteBtn);
+    const reopenedForm = document.getElementById(deleteBtn.getAttribute("aria-controls")!)!;
+    const reopenedInput = within(reopenedForm).getByLabelText("Type discovery:provider to continue") as HTMLInputElement;
+    const reopenedSubmit = within(reopenedForm).getByRole("button", { name: "Delete discovery:provider" }) as HTMLButtonElement;
+    expect(reopenedInput.value).toBe("");
+    fireEvent.change(reopenedInput, { target: { value: "provider" } });
+    expect(reopenedSubmit.disabled).toBe(true);
+
+    // Failed delete keeps the inline box open with input retained, submit enabled, and error right next to the action.
+    fireEvent.change(reopenedInput, { target: { value: "discovery:provider" } });
+    fireEvent.click(reopenedSubmit);
+    expect((await within(reopenedForm).findByRole("alert")).textContent).toMatch(/could not delete credential/i);
+    expect(reopenedInput.value).toBe("discovery:provider");
+    expect(reopenedSubmit.disabled).toBe(false);
+    expect(document.activeElement).toBe(reopenedInput);
+    expect(attempts).toBe(1);
+
+    // Retry succeeds, closes box, announces status, and focuses the heading.
+    fireEvent.click(reopenedSubmit);
+    await vi.waitFor(() => expect(attempts).toBe(2));
+    expect(deletedQuery).toBe("?purpose=discovery&scope=provider");
+    expect(await screen.findByText("Deleted discovery:provider credential.")).toBeTruthy();
+    expect(await screen.findByText(/No credentials stored/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Credentials" }));
+  });
+
+  it("renders mobile credential cards, encodes detail IDs, and resets expanded state on provider change", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("max-width: 767px"),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+    const credShared = { ...credential, id: "cred/a 1" };
+    stubApi({
+      "GET /api/v1/providers/pve-lab/credentials": () => json(200, { items: [credShared] }),
+      "GET /api/v1/providers/pve-two/credentials": () => json(200, { items: [{ ...credShared, owner: "other@pve" }] }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = rtlRender(
+      <QueryClientProvider client={client}>
+        <CredentialsSection provider={provider as never} enabled />
+      </QueryClientProvider>,
+    );
+
+    const list = await screen.findByRole("list", { name: "Stored credentials" });
+    expect(screen.queryByRole("table")).toBeNull();
+    const detailsBtn = within(list).getByRole("button", { name: "Show details for discovery credential provider" });
+    expect(detailsBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(detailsBtn.className).toContain("min-h-11");
+    expect(within(list).getByRole("button", { name: "Delete discovery credential for provider" }).className).toContain("min-h-11");
+    fireEvent.click(detailsBtn);
+    expect(detailsBtn.getAttribute("aria-expanded")).toBe("true");
+    const controlsId = detailsBtn.getAttribute("aria-controls")!;
+    expect(controlsId).toBe("credential-details-cred%2Fa%201");
+    expect(within(document.getElementById(controlsId)!).getByText("semar@pve")).toBeTruthy();
+
+    // Switching providers resets expandedIds even when credential IDs match.
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <CredentialsSection provider={{ ...provider, id: "pve-two", name: "PVE Two" } as never} enabled />
+      </QueryClientProvider>,
+    );
+    const resetBtn = await screen.findByRole("button", { name: "Show details for discovery credential provider" });
+    expect(resetBtn.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("ignores Escape and Cancel while credential deletion is pending", async () => {
+    let finishDelete: (res: Response) => void = () => {};
+    render(admin, {
+      "DELETE /api/v1/providers/pve-lab/credentials": () =>
+        new Promise<Response>((resolve) => {
+          finishDelete = resolve;
+        }),
+    });
+
+    const deleteBtn = await screen.findByRole("button", { name: "Delete discovery credential for provider" });
+    fireEvent.click(deleteBtn);
+    const form = document.getElementById(deleteBtn.getAttribute("aria-controls")!)!;
+    const input = within(form).getByLabelText("Type discovery:provider to continue") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "discovery:provider" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Delete discovery:provider" }));
+
+    const pendingSubmit = (await within(form).findByRole("button", { name: "Deleting…" })) as HTMLButtonElement;
+    const cancelBtn = within(form).getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    expect(pendingSubmit.disabled).toBe(true);
+    expect(cancelBtn.disabled).toBe(true);
+    expect((deleteBtn as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.click(cancelBtn);
+    expect(document.getElementById(form.id)).toBeTruthy();
+
+    finishDelete(problem(500, "Internal Server Error", "still failed"));
+    expect((await within(form).findByRole("alert")).textContent).toMatch(/still failed/);
+    expect(cancelBtn.disabled).toBe(false);
+    expect(input.value).toBe("discovery:provider");
+    expect((within(form).getByRole("button", { name: "Delete discovery:provider" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("isolates in-flight credential delete success and error callbacks across provider switches", async () => {
+    let resolveA: (res: Response) => void = () => {};
+    let rejectA: (res: Response) => void = () => {};
+    let callNum = 0;
+    stubApi({
+      "GET /api/v1/providers/pve-lab/credentials": () => json(200, { items: [credential] }),
+      "GET /api/v1/providers/pve-two/credentials": () =>
+        json(200, { items: [{ ...credential, id: "cred-b" }] }),
+      "DELETE /api/v1/providers/pve-lab/credentials": () =>
+        new Promise<Response>((resolve) => {
+          callNum += 1;
+          if (callNum === 1) resolveA = resolve;
+          else rejectA = resolve;
+        }),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const view = rtlRender(
+      <QueryClientProvider client={client}>
+        <CredentialsSection provider={provider as never} enabled />
+      </QueryClientProvider>,
+    );
+
+    // Case 1: Late success from Provider A does not touch Provider B.
+    fireEvent.click(await screen.findByRole("button", { name: "Delete discovery credential for provider" }));
+    fireEvent.change(screen.getByLabelText("Type discovery:provider to continue"), {
+      target: { value: "discovery:provider" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete discovery:provider" }));
+    await screen.findByRole("button", { name: "Deleting…" });
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <CredentialsSection provider={{ ...provider, id: "pve-two", name: "PVE Two" } as never} enabled />
+      </QueryClientProvider>,
+    );
+    const deleteBtnB = await screen.findByRole("button", { name: "Delete discovery credential for provider" });
+    expect((deleteBtnB as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(deleteBtnB);
+    const inputB = screen.getByLabelText("Type discovery:provider to continue") as HTMLInputElement;
+    expect(document.activeElement).toBe(inputB);
+
+    resolveA(new Response(null, { status: 204 }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("Deleted discovery:provider credential.")).toBeNull();
+    expect(screen.getByLabelText("Type discovery:provider to continue")).toBeTruthy();
+    expect(document.activeElement).toBe(inputB);
+
+    // Case 2: Late failure from Provider A does not bleed into Provider B.
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <CredentialsSection provider={provider as never} enabled />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Delete discovery credential for provider" }));
+    fireEvent.change(screen.getByLabelText("Type discovery:provider to continue"), {
+      target: { value: "discovery:provider" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Delete discovery:provider" }));
+    await screen.findByRole("button", { name: "Deleting…" });
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <CredentialsSection provider={{ ...provider, id: "pve-two", name: "PVE Two" } as never} enabled />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Delete discovery credential for provider" }));
+    rejectA(problem(500, "Internal Server Error", "provider-a-error"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

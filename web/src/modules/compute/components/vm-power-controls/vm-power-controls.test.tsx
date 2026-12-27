@@ -165,6 +165,9 @@ describe("VmPowerControls", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.textContent).toContain("web-1");
+    expect(dialog.textContent).toContain("pve-lab");
+    expect(dialog.textContent).toContain("payment");
+    expect(dialog.textContent).toContain("pool:payment");
     expect(dialog.getAttribute("aria-labelledby")).toBeTruthy();
     expect(dialog.getAttribute("aria-describedby")).toBeTruthy();
 
@@ -431,5 +434,21 @@ describe("VmPowerControls", () => {
     unmount();
     expect(document.body.style.overflow).toBe("auto");
     document.body.style.overflow = "";
+  });
+
+  it("displays visible providerId and projectId alongside colliding display names in the confirmation dialog", async () => {
+    const view = renderControls(baseVm, operatorMe);
+    view.rerender(
+      <QueryClientProvider client={view.client}>
+        <VmPowerControls resource={baseVm} providerName="Shared PVE" projectName="Shared Project" />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Shared PVE")).toBeTruthy();
+    expect(within(dialog).getByText("pve-lab")).toBeTruthy();
+    expect(within(dialog).getByText("Shared Project")).toBeTruthy();
+    expect(within(dialog).getByText("payment")).toBeTruthy();
   });
 });

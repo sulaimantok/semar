@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { getAuthSessionGeneration } from "@/modules/auth";
 import { computeKeys } from "@/modules/compute";
 import { globalFilterKeys } from "@/modules/global-filter";
 
@@ -101,8 +102,11 @@ export function useUpdateProvider(providerId: string) {
   const qc = useQueryClient();
   const invalidate = useInvalidateProviders();
   return useMutation({
+    onMutate: () => ({ authGeneration: getAuthSessionGeneration() }),
     mutationFn: (body: IProviderUpdate) => updateProvider(providerId, body),
-    onSuccess: async (p) => {
+    onSuccess: async (p, _body, context) => {
+      // Settings keys carry no session, so a late answer would reach the next user.
+      if (context.authGeneration !== getAuthSessionGeneration()) return;
       qc.setQueryData(settingsKeys.provider(providerId), p);
       await invalidate();
     },
@@ -112,8 +116,12 @@ export function useUpdateProvider(providerId: string) {
 export function useValidateProvider(providerId: string) {
   const qc = useQueryClient();
   return useMutation({
+    onMutate: () => ({ authGeneration: getAuthSessionGeneration() }),
     mutationFn: () => validateProvider(providerId),
-    onSuccess: (p) => qc.setQueryData(settingsKeys.provider(providerId), p),
+    onSuccess: (p, _vars, context) => {
+      if (context.authGeneration !== getAuthSessionGeneration()) return;
+      qc.setQueryData(settingsKeys.provider(providerId), p);
+    },
   });
 }
 

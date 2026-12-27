@@ -28,6 +28,10 @@ describe("GlobalFilterBar", () => {
 
     expect(screen.queryByText("Filter active")).toBeNull();
     await screen.findByRole("option", { name: "Payment" });
+    expect(screen.getByLabelText("Site").tagName).toBe("SELECT");
+    expect(screen.getByLabelText("Project").tagName).toBe("SELECT");
+    expect(document.querySelector('label[for="global-site"] svg')?.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector('label[for="global-project"] svg')?.getAttribute("aria-hidden")).toBe("true");
     fireEvent.change(screen.getByLabelText("Project"), { target: { value: "payment" } });
     expect(screen.getByText("Filter active")).toBeTruthy();
     expect(globalFilterStore.get()).toEqual({ projectId: "payment" });

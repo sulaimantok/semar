@@ -24,7 +24,16 @@ export async function login(username: string, password: string): Promise<IMe> {
   throw new ApiError(response.status, isProblem(error) ? error : undefined);
 }
 
-export async function logout(): Promise<void> {
-  const { error, response } = await apiClient.POST("/api/v1/auth/logout");
+const LOGOUT_TIMEOUT_MS = 15_000;
+
+/**
+ * Ends the given session on the server. Rejects when that is not confirmed; safe to repeat.
+ * A 409 means the browser has since signed in again, and that newer session was left alone.
+ */
+export async function logout(sessionId: string): Promise<void> {
+  const { error, response } = await apiClient.POST("/api/v1/auth/logout", {
+    body: { sessionId },
+    signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS),
+  });
   if (!response.ok) throw new ApiError(response.status, isProblem(error) ? error : undefined);
 }

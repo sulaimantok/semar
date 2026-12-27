@@ -25,6 +25,13 @@ export const vmPowerControlsStyles = {
     "ui-modal-panel flex w-full max-w-md flex-col gap-4 rounded-xl border border-border bg-panel p-5 shadow-xl focus:outline-none",
   dialogTitle: "min-w-0 break-words [overflow-wrap:anywhere] text-base font-semibold text-text",
   dialogDescription: "min-w-0 break-words [overflow-wrap:anywhere] text-sm text-text",
+  dialogScope: "flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3 text-xs",
+  dialogScopeRow: "grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-2",
+  dialogScopeLabel: "text-muted",
+  dialogScopeValue: "flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 break-words [overflow-wrap:anywhere] text-text",
+  dialogScopeId: "font-mono text-[11px] text-muted break-all",
+  dialogScopeMono: "font-mono break-all",
+  dialogScopeNumeric: "tabular-nums",
   dialogActions: "flex flex-wrap-reverse items-center justify-end gap-2.5",
   cancelButton: "border-slate-500 bg-panel text-text hover:bg-surface dark:border-slate-400",
   confirmStopButton:
