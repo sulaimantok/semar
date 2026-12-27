@@ -14,7 +14,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/virtual-machines.png" alt="Virtual machines page: one table with VMs from every provider, showing status, provider, site, project, architecture, vCPU, memory, IP address, and how old the data is" width="840">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/virtual-machines-dark.png">
+    <img src="docs/images/virtual-machines.png" alt="Virtual machines page: a search box and filters above one table with the arm64 VMs of several providers, showing status, provider, site, project, architecture, vCPU, memory, IP address, and how old the data is" width="840">
+  </picture>
 </p>
 
 <p align="center">
@@ -33,8 +36,9 @@ accounts, and no single answer to "which VMs do we have, and who owns them?"
 
 SEMAR reads each cloud on a schedule and keeps the result in one database:
 
-- **One list for every cloud.** Filter VMs by site, project, provider, or CPU
-  architecture. Each row shows how old its data is.
+- **One list for every cloud.** Search VMs by name, ID, or IP address, and filter
+  them by site, project, provider, status, or CPU architecture. Each row shows
+  how old its data is.
 - **One set of roles.** Admin, operator, and viewer mean the same thing on every
   cloud, and a project can group resources from several of them.
 - **Cloud credentials stay on the server.** They are encrypted in the database.

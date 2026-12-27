@@ -8,6 +8,31 @@ Every operation in the API spec has an access policy: public, authenticated, or 
 
 Sign-in attempts are limited per address and per username. See the [break-glass runbook](runbooks/break-glass.md#too-many-attempts).
 
+### Sign-out
+
+`POST /api/v1/auth/logout` ends the session on the server, so its token stops working at once. The request names the session it is for: `{"sessionId": "..."}`, taken from the sign-in response or `GET /api/v1/auth/me`. The ID is a one-way hash, not a credential, and the session token stays out of reach of scripts.
+
+| Answer | Meaning |
+|---|---|
+| 204 | No session is left for the cookie, or the request had no cookie |
+| 400 | `sessionId` is missing or empty. Nothing was ended |
+| 403 | The `X-Requested-By` header is missing, or the `Origin` is not allowed. Nothing was ended |
+| 409 | The cookie belongs to another session than `sessionId`. Nothing was ended |
+| 500 | The database did not confirm the change. The session may still be active, and the request is safe to repeat |
+| 503 | Sign-in is not set up on this API. Nothing was ended |
+
+A 409 happens when someone has signed in again in another tab, even as the same user. The newer session stays active. The earlier one also stays valid until it expires if it was never ended.
+
+No answer clears the cookie, not even a 204. A late response could otherwise remove the cookie of someone who has signed in since. The browser keeps the dead cookie until the next sign-in or its expiry.
+
+While the database cannot be reached, requests that need a session answer 503 instead of 401, so the UI does not present a working session as ended.
+
+In the web UI:
+
+- If sign-out fails, the user menu says that the session may still be active and offers **Try again**.
+- On a 409, the page removes everything the earlier user could see, then shows the newer session with a notice.
+- Other tabs of the same browser hear about a sign-in or sign-out at once and check their session again. In a browser without `BroadcastChannel`, they notice the next time they check it.
+
 ## Roles
 
 | Role | Can do |
