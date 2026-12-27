@@ -1,7 +1,10 @@
 import type { ICredentialPurpose, IProviderType } from "../services/settings-service";
 
-/** Server-side EntityId pattern, mirrored for early form feedback. */
-export const ENTITY_ID_PATTERN = "^[a-z0-9][a-z0-9-]{0,62}$";
+/**
+ * Server-side EntityId pattern, mirrored for early form feedback. Browsers compile the pattern
+ * attribute with the v flag, which rejects an unescaped dash there and then skips the check.
+ */
+export const ENTITY_ID_PATTERN = "^[a-z0-9][a-z0-9\\-]{0,62}$";
 export const ENTITY_ID_HINT = "Lowercase letters, digits and dashes; starts with a letter or digit.";
 
 export const PROVIDER_TYPES: readonly { value: IProviderType; label: string }[] = [

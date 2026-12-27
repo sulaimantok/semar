@@ -130,16 +130,41 @@ export function VmDetailPage() {
             {r.status || "unknown"}
           </span>
         </div>
+        <dl className={styles.contextStrip} aria-label="VM target and freshness">
+          <div className={styles.contextItem}>
+            <dt className={styles.contextLabel}>Provider</dt>
+            <dd className={styles.contextValue} title={provider?.name ?? r.providerId}>
+              {provider?.name ?? r.providerId}
+            </dd>
+          </div>
+          <div className={styles.contextItem}>
+            <dt className={styles.contextLabel}>Project</dt>
+            <dd className={styles.contextValue} title={projectName}>
+              {projectName ?? <span className={styles.badge}>unassigned</span>}
+            </dd>
+          </div>
+          <div className={styles.contextItem}>
+            <dt className={styles.contextLabel}>Last observed</dt>
+            <dd className={cn(styles.contextValue, styles.numeric)} title={r.observedAt}>
+              {formatAge(r.observedAt)}
+            </dd>
+          </div>
+        </dl>
       </header>
 
       {r.orphanedAt && (
         <p className={styles.orphaned} role="alert">
-          Not reported by the provider since {new Date(r.orphanedAt).toLocaleString()} — it was probably deleted
-          outside SEMAR. Kept here for its history.
+          Not reported by the provider since {new Date(r.orphanedAt).toLocaleString()}. It was probably deleted
+          outside SEMAR and is kept here for its history.
         </p>
       )}
 
-      <VmPowerControls key={`${r.providerId}:${r.externalId}`} resource={r} />
+      <VmPowerControls
+        key={`${r.providerId}:${r.externalId}`}
+        resource={r}
+        providerName={provider?.name ?? r.providerId}
+        projectName={projectName}
+      />
 
       <div className={styles.grid}>
         <section className={styles.card} aria-labelledby="vm-where">

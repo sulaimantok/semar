@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/sulaimantok/semar/internal/api/gen"
 	"github.com/sulaimantok/semar/internal/auth"
+	"github.com/sulaimantok/semar/internal/driver/contract"
 	"github.com/sulaimantok/semar/internal/store"
 )
 
@@ -27,6 +30,7 @@ var _ InventoryReader = (*store.Store)(nil)
 const (
 	defaultPageSize = 100
 	maxPageSize     = 500
+	maxSearchLen    = 255
 )
 
 // visibilityFor turns the caller's role bindings into the query-level
@@ -122,6 +126,23 @@ func (s *server) listResources(ctx context.Context, params gen.ListResourcesPara
 			return gen.ResourceList{}, badRequest("unknown arch %q", *params.Arch)
 		}
 		f.Arch = string(*params.Arch)
+	}
+	if params.Status != nil {
+		st := contract.VMStatus(*params.Status)
+		if !st.Valid() {
+			return gen.ResourceList{}, badRequest("unknown status %q", *params.Status)
+		}
+		f.Status = string(st)
+	}
+	if params.Q != nil {
+		search := strings.TrimSpace(*params.Q)
+		if strings.ContainsRune(search, '\x00') {
+			return gen.ResourceList{}, badRequest("search query contains invalid character")
+		}
+		if utf8.RuneCountInString(search) > maxSearchLen {
+			return gen.ResourceList{}, badRequest("search query must be at most %d characters", maxSearchLen)
+		}
+		f.Search = search
 	}
 	if params.IncludeOrphaned != nil {
 		f.IncludeOrphaned = *params.IncludeOrphaned

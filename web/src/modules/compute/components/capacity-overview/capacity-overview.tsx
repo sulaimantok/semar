@@ -1,4 +1,8 @@
+import { AlertTriangle } from "lucide-react";
+import { Link } from "react-router";
+
 import { useGlobalFilter } from "@/modules/global-filter";
+import { cn } from "@/shared/utils/cn";
 import { formatMemoryMiB } from "@/shared/utils/format";
 
 import { useCapacity } from "../../hooks/use-capacity";
@@ -10,15 +14,39 @@ function percent(used: number, total: number): number {
   return total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
 }
 
-function Breakdown({ label, counts }: { label: string; counts: ICountByKey[] }) {
+function errorVmsHref(siteId?: string, projectId?: string): string {
+  const params = new URLSearchParams({ status: "error" });
+  if (siteId) params.set("siteId", siteId);
+  if (projectId) params.set("projectId", projectId);
+  return `/compute?${params.toString()}`;
+}
+
+function Breakdown({
+  label,
+  counts,
+  errorHref,
+}: {
+  label: string;
+  counts: ICountByKey[];
+  errorHref?: string;
+}) {
   if (counts.length === 0) return null;
   return (
     <ul className={styles.breakdown} aria-label={label}>
-      {counts.map((c) => (
-        <li key={c.key} className={styles.chip}>
-          {c.key} · {c.count}
-        </li>
-      ))}
+      {counts.map((c) => {
+        const isErrorLink = !!errorHref && c.key === "error" && c.count > 0;
+        return (
+          <li key={c.key} className={isErrorLink ? undefined : styles.chip}>
+            {isErrorLink ? (
+              <Link className={cn(styles.chip, styles.chipError, styles.chipLink)} to={errorHref}>
+                {c.key} · {c.count}
+              </Link>
+            ) : (
+              `${c.key} · ${c.count}`
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -65,6 +93,8 @@ export function CapacityOverview() {
   const hasData = !!data && (data.vms.total > 0 || data.vms.incomplete || !!data.hypervisors?.total || !!data.hypervisors?.incomplete);
   // A provider refused its VM list and no VM is known: 0 would be a guess.
   const vmsUnknown = !!data && data.vms.incomplete && data.vms.total === 0;
+  const errorCount = data?.vms.byStatus.find((s) => s.key === "error")?.count ?? 0;
+  const errorHref = errorVmsHref(siteId, projectId);
 
   return (
     <section className={styles.section} aria-labelledby="capacity-title">
@@ -101,13 +131,27 @@ export function CapacityOverview() {
       )}
 
       {data && hasData && (
-        <div className={styles.grid}>
+        <>
+          {errorCount > 0 && (
+            <div className={styles.attentionBanner} role="status">
+              <div className={styles.attentionContent}>
+                <AlertTriangle className={styles.attentionIcon} aria-hidden="true" />
+                <span className={styles.attentionText}>
+                  {errorCount} virtual {errorCount === 1 ? "machine is" : "machines are"} in error state.
+                </span>
+              </div>
+              <Link className={styles.attentionLink} to={errorHref}>
+                View error VMs
+              </Link>
+            </div>
+          )}
+          <div className={styles.grid}>
           <article className={styles.card} aria-labelledby="capacity-vms">
             <h3 id="capacity-vms" className={styles.cardTitle}>
               Virtual machines
             </h3>
             <p className={styles.stat}>{vmsUnknown ? "Unknown" : data.vms.total}</p>
-            <Breakdown label="VMs by status" counts={data.vms.byStatus} />
+            <Breakdown label="VMs by status" counts={data.vms.byStatus} errorHref={errorHref} />
             <Breakdown label="VMs by architecture" counts={data.vms.byArch} />
             {data.vms.incomplete && <p className={styles.hint}>Incomplete: a provider refused access to its VM list.</p>}
           </article>
@@ -150,7 +194,8 @@ export function CapacityOverview() {
               )}
             </article>
           )}
-        </div>
+          </div>
+        </>
       )}
     </section>
   );

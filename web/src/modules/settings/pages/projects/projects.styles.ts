@@ -11,6 +11,6 @@ export const projectsStyles = {
   inlineForm: "grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end",
   mappingEdit: "rounded-md border border-border p-3",
   rowActions: "ml-auto flex flex-wrap items-center gap-2",
-  linkButton: "text-sm text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent",
-  linkDanger: "text-sm text-danger hover:underline focus-visible:outline-2 focus-visible:outline-danger",
+  linkButton: "ui-action inline-flex min-h-11 items-center px-1.5 text-sm text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent",
+  linkDanger: "ui-action inline-flex min-h-11 items-center px-1.5 text-sm text-danger hover:underline focus-visible:outline-2 focus-visible:outline-danger",
 } as const;

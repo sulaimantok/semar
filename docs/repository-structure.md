@@ -16,7 +16,7 @@ SEMAR has two services, `semar-api` and `semar-worker`, and a web UI. The [archi
 | Driver registry | `internal/driver/registry` | Builds a provider's driver from its discovery credential; shared by worker and API |
 | Lab verification harness | `cmd/semar-labcheck`, `internal/labcheck` | Read-only pre-release verification CLI for OpenStack and Proxmox VE labs (`make lab-verify`) |
 | Fake Driver | `internal/driver/fake` | Deterministic inventory + fault injection (latency, error rate, fail-next) |
-| Web UI | `web/` | React + Vite + TypeScript + Tailwind; sign-in, global Site/Project filter, Overview (API status, capacity), Compute (VM list and detail), Settings (providers, sites, projects, mappings, credentials); module-based layout, API types generated from the spec (see [web/README.md](../web/README.md) and [DESIGN.md](../DESIGN.md)) |
+| Web UI | `web/` | React + Vite + TypeScript + Tailwind; sign-in, global Site/Project filter, Overview (API status, capacity), Compute (VM list with search and filters, VM detail), Settings (providers, sites, projects, mappings, credentials); module-based layout, API types generated from the spec (see [web/README.md](../web/README.md) and [DESIGN.md](../DESIGN.md)) |
 | Store | `internal/store`, `internal/model`, `internal/secret` | PostgreSQL (pgx) with embedded goose migrations: sites, projects, providers, project mappings, users, sessions, role bindings, append-only hash-chained audit log, inventory cache with change history and sync status; credentials sealed with envelope encryption (ADR-0004) |
 | Lite profile | `deploy/compose/` | PostgreSQL + Temporal + UI + SEMAR (development only) |
 | Decisions and test reports | `docs/adr/`, `docs/spikes/` | ADR-0001 to ADR-0009, test reports S1 to S4 |

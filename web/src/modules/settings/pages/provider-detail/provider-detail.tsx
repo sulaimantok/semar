@@ -101,7 +101,7 @@ export function ProviderDetailPage() {
 
       {isAdmin && removing && (
         <RemoveProviderForm
-          key={p.id}
+          key={`remove-${p.id}`}
           id={removeFormId}
           name={p.name}
           isPending={remove.isPending}
@@ -138,7 +138,7 @@ export function ProviderDetailPage() {
         <ConnectionCard provider={p} canCheck={isAdmin} />
       </div>
 
-      <CredentialsSection provider={p} enabled={isAdmin} />
+      <CredentialsSection key={`credentials-${p.id}`} provider={p} enabled={isAdmin} />
     </div>
   );
 }

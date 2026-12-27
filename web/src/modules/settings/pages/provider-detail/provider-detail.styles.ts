@@ -2,7 +2,7 @@ import { settingsUi } from "../../constants/ui-styles";
 
 export const providerDetailStyles = {
   ...settingsUi,
-  back: "text-sm text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-accent",
+  back: "inline-flex min-h-11 items-center self-start text-sm text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-accent",
   titleRow: "flex flex-wrap items-center justify-between gap-3",
   titleActions: "flex flex-wrap items-center gap-2",
   title: "min-w-0 text-xl font-semibold tracking-tight [overflow-wrap:anywhere]",

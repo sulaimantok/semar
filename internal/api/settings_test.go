@@ -38,7 +38,12 @@ type settingsAPI struct {
 // but no session. Options can be adjusted with tweak.
 func newAnonymousAPI(t *testing.T, tweak ...func(*Options)) *settingsAPI {
 	t.Helper()
-	st := storetest.New(t)
+	return newAnonymousAPIOn(t, storetest.New(t), tweak...)
+}
+
+// newAnonymousAPIOn is newAnonymousAPI on a store the caller opened.
+func newAnonymousAPIOn(t *testing.T, st *store.Store, tweak ...func(*Options)) *settingsAPI {
+	t.Helper()
 	hash, err := auth.HashPassword(adminPassword, fastArgon2)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +93,22 @@ func (a *settingsAPI) login(username, password string) *httptest.ResponseRecorde
 		}
 	}
 	return rec
+}
+
+// sessionID reads what the browser knows about its session. A revision
+// without session IDs yields "unknown", so these tests also run against it.
+func (a *settingsAPI) sessionID() string {
+	a.t.Helper()
+	var me struct{ SessionID string }
+	a.expect(a.call("GET", "/api/v1/auth/me", ""), http.StatusOK, &me)
+	if me.SessionID == "" {
+		return "unknown"
+	}
+	return me.SessionID
+}
+
+func logoutBody(sessionID string) string {
+	return `{"sessionId":"` + sessionID + `"}`
 }
 
 // call sends a request as the browser would: with the session cookie and

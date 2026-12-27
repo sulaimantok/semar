@@ -15,6 +15,7 @@ export interface ICapacityQuery {
 export type IResourceDetail = components["schemas"]["ResourceDetail"];
 export type IResourceChange = components["schemas"]["ResourceChange"];
 export type IArch = components["schemas"]["Resource"]["arch"];
+export type IVmStatus = components["schemas"]["VMStatus"];
 export type IConsoleKind = components["schemas"]["ConsoleKind"];
 export type IConsoleSession = components["schemas"]["ConsoleSession"];
 export type IPowerAction = components["schemas"]["PowerAction"];
@@ -26,6 +27,8 @@ export interface IVmFilter {
   siteId?: string;
   projectId?: string;
   arch?: IArch;
+  status?: IVmStatus;
+  q?: string;
 }
 
 export interface IVmQuery extends IVmFilter {
@@ -34,32 +37,46 @@ export interface IVmQuery extends IVmFilter {
 
 export const VM_PAGE_SIZE = 50;
 
-export async function fetchVms({ providerId, siteId, projectId, arch, cursor }: IVmQuery): Promise<IResourceList> {
+export async function fetchVms(
+  { providerId, siteId, projectId, arch, status, q, cursor }: IVmQuery,
+  signal?: AbortSignal,
+): Promise<IResourceList> {
+  const search = q?.trim() || undefined;
   const { data, error, response } = await apiClient.GET("/api/v1/resources", {
-    params: { query: { kind: "vm", providerId, siteId, projectId, arch, cursor, limit: VM_PAGE_SIZE } },
+    params: { query: { kind: "vm", providerId, siteId, projectId, arch, status, q: search, cursor, limit: VM_PAGE_SIZE } },
+    signal,
   });
   if (data) return data;
   throw new ApiError(response.status, isProblem(error) ? error : undefined);
 }
 
-export async function fetchProviders(): Promise<IProvider[]> {
-  const { data, error, response } = await apiClient.GET("/api/v1/providers");
+export async function fetchProviders(signal?: AbortSignal): Promise<IProvider[]> {
+  const { data, error, response } = await apiClient.GET("/api/v1/providers", { signal });
   if (data) return data.items;
   throw new ApiError(response.status, isProblem(error) ? error : undefined);
 }
 
-export async function fetchCapacity({ providerId, siteId, projectId }: ICapacityQuery): Promise<ICapacity> {
+export async function fetchCapacity(
+  { providerId, siteId, projectId }: ICapacityQuery,
+  signal?: AbortSignal,
+): Promise<ICapacity> {
   const { data, error, response } = await apiClient.GET("/api/v1/capacity", {
     params: { query: { providerId, siteId, projectId } },
+    signal,
   });
   if (data) return data;
   throw new ApiError(response.status, isProblem(error) ? error : undefined);
 }
 
 /** One VM with its recent history, or null when it is missing or not visible. */
-export async function fetchVm(providerId: string, externalId: string): Promise<IResourceDetail | null> {
+export async function fetchVm(
+  providerId: string,
+  externalId: string,
+  signal?: AbortSignal,
+): Promise<IResourceDetail | null> {
   const { data, error, response } = await apiClient.GET("/api/v1/resources/{providerId}/{kind}/{externalId}", {
     params: { path: { providerId, kind: "vm", externalId } },
+    signal,
   });
   if (data) return data;
   if (response.status === 404) return null;

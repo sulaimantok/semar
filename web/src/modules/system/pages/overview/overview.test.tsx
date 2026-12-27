@@ -42,10 +42,14 @@ describe("OverviewPage", () => {
   it("shows a ready API and its build", async () => {
     stubApi(json(200, { status: "ready" }));
     renderPage();
-    expect(await screen.findByText("Ready")).toBeTruthy();
-    expect(await screen.findByText("v0.1.0")).toBeTruthy();
+    const ready = await screen.findByText("Ready");
+    const version = await screen.findByText("v0.1.0");
+    expect(ready).toBeTruthy();
+    expect(version).toBeTruthy();
     expect(screen.getByText("linux/arm64")).toBeTruthy();
-    expect(await screen.findByText(/No inventory yet/)).toBeTruthy();
+    const empty = await screen.findByText(/No inventory yet/);
+    // Capacity / inventory issues appear before compact build metadata.
+    expect(empty.compareDocumentPosition(version) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows failing readiness checks", async () => {

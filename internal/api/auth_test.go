@@ -2,10 +2,17 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sulaimantok/semar/internal/api/gen"
 	"github.com/sulaimantok/semar/internal/auth"
@@ -96,16 +103,10 @@ func TestCSRFProtection(t *testing.T) {
 func TestLogoutRevokesSession(t *testing.T) {
 	a := newSettingsAPI(t)
 	old := a.cookie
-	rec := a.call("POST", "/api/v1/auth/logout", "")
+	rec := a.call("POST", "/api/v1/auth/logout", logoutBody(a.sessionID()))
 	a.expect(rec, http.StatusNoContent, nil)
-	cleared := false
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == auth.SessionCookie && c.MaxAge < 0 {
-			cleared = true
-		}
-	}
-	if !cleared {
-		t.Fatal("logout did not clear the cookie")
+	if got := rec.Header().Values("Set-Cookie"); len(got) != 0 {
+		t.Fatalf("logout set %d cookies, want none (a late response could remove a newer session)", len(got))
 	}
 	// Replaying the old token must not work.
 	a.cookie = old
@@ -113,6 +114,127 @@ func TestLogoutRevokesSession(t *testing.T) {
 	// A forged token is anonymous too.
 	a.cookie = &http.Cookie{Name: auth.SessionCookie, Value: "forged"} //nolint:gosec // deliberately forged test cookie
 	a.expect(a.call("GET", "/api/v1/auth/me", ""), http.StatusUnauthorized, nil)
+	forged := logoutBody(auth.SessionID(auth.HashSessionToken("forged")))
+	a.expect(a.call("POST", "/api/v1/auth/logout", forged), http.StatusNoContent, nil)
+}
+
+// Two tabs share one cookie jar. Tab A signs out, its response is held back,
+// tab B signs in, and only then does A's logout response arrive.
+func TestLateLogoutResponseKeepsNewerSession(t *testing.T) {
+	a := newAnonymousAPI(t)
+	ctx := t.Context()
+	hash, err := auth.HashPassword("bob-password-123", fastArgon2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := a.st.CreateUser(ctx, "bob", hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.CreateRoleBinding(ctx, bob.ID, auth.RoleBinding{Role: auth.RoleViewer}); err != nil {
+		t.Fatal(err)
+	}
+
+	handled, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/auth/logout" {
+			a.h.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		a.h.ServeHTTP(rec, r)
+		close(handled)
+		<-release
+		for k, vs := range rec.Header() {
+			w.Header()[k] = vs
+		}
+		w.WriteHeader(rec.Code)
+	}))
+	defer srv.Close()
+	defer releaseOnce()
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &http.Client{Jar: jar, Timeout: 30 * time.Second}
+	send := func(c *http.Client, method, path, body string, cookie *http.Cookie) (int, string, error) {
+		req, err := http.NewRequestWithContext(ctx, method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			return 0, "", err
+		}
+		req.Header.Set(CSRFHeader, "semar-web")
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		res, err := c.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = res.Body.Close() }()
+		var me gen.Me
+		if res.StatusCode == http.StatusOK {
+			err = json.NewDecoder(res.Body).Decode(&me)
+		}
+		return res.StatusCode, me.Username, err
+	}
+	expect := func(step string, wantStatus int, wantUser string, c *http.Client, method, path, body string, cookie *http.Cookie) {
+		t.Helper()
+		status, user, err := send(c, method, path, body, cookie)
+		if err != nil || status != wantStatus || user != wantUser {
+			t.Fatalf("%s: status %d, user %q, err %v; want %d, %q", step, status, user, err, wantStatus, wantUser)
+		}
+	}
+	sessionCookie := func() *http.Cookie {
+		t.Helper()
+		for _, c := range jar.Cookies(base) {
+			if c.Name == auth.SessionCookie {
+				return c
+			}
+		}
+		t.Fatal("cookie jar has no session cookie")
+		return nil
+	}
+
+	expect("A signs in", http.StatusOK, "admin", browser, "POST", "/api/v1/auth/login",
+		`{"username":"admin","password":"`+adminPassword+`"}`, nil)
+	cookieA := sessionCookie()
+
+	logout := logoutBody(auth.SessionID(auth.HashSessionToken(cookieA.Value)))
+	logoutDone := make(chan error, 1)
+	go func() {
+		status, _, err := send(browser, "POST", "/api/v1/auth/logout", logout, nil)
+		if err == nil && status != http.StatusNoContent {
+			err = fmt.Errorf("logout status %d", status)
+		}
+		logoutDone <- err
+	}()
+	select {
+	case <-handled:
+	case err := <-logoutDone:
+		t.Fatalf("logout ended before it was held: %v", err)
+	}
+
+	expect("B signs in", http.StatusOK, "bob", browser, "POST", "/api/v1/auth/login",
+		`{"username":"bob","password":"bob-password-123"}`, nil)
+	cookieB := sessionCookie()
+	releaseOnce()
+	if err := <-logoutDone; err != nil {
+		t.Fatal(err)
+	}
+
+	if sessionCookie().Value != cookieB.Value {
+		t.Fatal("A's late logout response replaced B's cookie")
+	}
+	expect("B after A's logout", http.StatusOK, "bob", browser, "GET", "/api/v1/auth/me", "", nil)
+	noJar := &http.Client{Timeout: 30 * time.Second}
+	expect("A's token replayed", http.StatusUnauthorized, "", noJar, "GET", "/api/v1/auth/me", "", cookieA)
 }
 
 func TestSettingsMutationsAreAudited(t *testing.T) {

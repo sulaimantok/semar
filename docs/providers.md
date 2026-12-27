@@ -20,6 +20,8 @@ For OpenStack `discovery` credentials, use either application credential fields 
 - `all_projects` accepts `"true"` or `"false"` (default `"false"`). When `"false"`, Nova and Cinder list only the token's project; when `"true"`, SEMAR adds `all_tenants=1` for cross-project discovery.
 - Provider endpoints (`AuthURL`) must use `http` or `https` without embedded credentials (`user:pass@`).
 
+To delete a credential on the provider's page, type its purpose and scope, such as `discovery:provider`. The page shows what stops working before you confirm. `DELETE /api/v1/providers/{id}/credentials` does not ask. Either way the credential stays valid at the cloud until you revoke it there.
+
 ### OpenStack roles
 
 With `reader`, SEMAR syncs the VMs, volumes, networks, security groups, and images of one project. It cannot sync hypervisors and their capacity: by default Nova lists hypervisors only for `admin`, and Placement answers only `admin` or `service`. The provider then stays `degraded`, its page names the refused lists, and the overview shows hypervisor capacity as unknown. VMs show no host, and their architecture is known only when the image or volume records it. [Refused lists](#refused-lists) has the details.
@@ -70,9 +72,14 @@ Apart from hypervisor details, Proxmox VE usually leaves out what a token may no
 
 `GET /api/v1/resources` and the web UI read these saved rows, never the provider. [Visibility](authentication.md#visibility) explains who sees what.
 
-The overview page adds up capacity from the same rows. This one uses made-up data from Fake providers:
+The VM list searches these rows by part of a name, a full ID, or a full IP address, and filters them by site, project, provider, status, and CPU architecture. The filters are part of the page address, so a link opens the same view. When a provider refused its VM list, the page warns that results may be incomplete instead of saying that nothing matches.
 
-<img src="images/overview.png" alt="Overview page: API status, and vCPU and memory in use compared with what the hypervisors have, from Fake providers" width="840">
+The overview page adds up capacity from the same rows and links to the VMs in error state. This one uses made-up data from Fake providers:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/overview-dark.png">
+  <img src="images/overview.png" alt="Overview page: API status, a notice that some VMs are in error state with a link to them, VMs by status and architecture, and vCPU and memory in use compared with what the hypervisors have, from Fake providers" width="840">
+</picture>
 
 ## Consoles
 
@@ -91,7 +98,10 @@ A read-only discovery credential cannot open consoles, so store a `mutate` crede
 
 Sessions close after `SEMAR_CONSOLE_IDLE_TIMEOUT` without traffic, after `SEMAR_CONSOLE_MAX_DURATION`, or within a minute of signing out or losing access to the VM. Each user may have 5 consoles open at a time. Fake providers show a generated test screen and a terminal that repeats what you type.
 
-<img src="images/console.png" alt="VNC console page connected to a Fake VM, showing color bars as a test screen" width="840">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/console-dark.png">
+  <img src="images/console.png" alt="VNC console page connected to a Fake VM, showing color bars as a test screen" width="840">
+</picture>
 
 ## Power actions
 
@@ -99,9 +109,12 @@ Sessions close after `SEMAR_CONSOLE_IDLE_TIMEOUT` without traffic, after `SEMAR_
 
 <img src="diagrams/vm-power.svg" alt="Power action in seven steps: the browser sends start, stop, or reboot. semar-api writes an audit entry first, then loads the VM and checks the role. It refuses with 404 for a VM the caller cannot see, 403 for viewers, 409 for a VM gone from the provider, and 501 while provider power is off, which is the default. It reads the current state, answers no change if the VM is already there, or 409 if the state does not allow the action. Otherwise it sends the action, writes the outcome to the audit log, and returns the new status. The inventory row is not touched; the next sync reads the new state, except on Fake providers.">
 
-The buttons are on the VM page, shown here for a Fake VM:
+**Stop** and **Reboot** ask first and name the exact VM, provider, and project. The buttons are on the VM page, shown here for a Fake VM:
 
-<img src="images/vm-detail.png" alt="VM page with Start, Stop, and Reboot buttons, console links, location and ownership, specification, data age, and history" width="840">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/vm-detail-dark.png">
+  <img src="images/vm-detail.png" alt="VM page with provider, project, and data age above the Start, Stop, and Reboot buttons, then console links, location and ownership, and specification" width="840">
+</picture>
 
 - If the audit entry cannot be written, nothing is sent.
 - The credential is the `mutate` credential for the VM's scope, or discovery when there is none.

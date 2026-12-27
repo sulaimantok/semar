@@ -132,7 +132,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign out and clear the session cookie */
+        /**
+         * Sign out and end the session
+         * @description Ends the session on the server, so its token no longer works. The response leaves the cookie alone: a late one could otherwise remove the cookie of a newer sign-in in the same browser. sessionId must name the session of the presented cookie; otherwise nothing is ended and the answer is 409, because the browser has signed in again since. Any other error means the session may still be active; send the request again. Without a cookie, or with a session that already ended, the answer is 204.
+         */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -509,6 +512,8 @@ export interface components {
     schemas: {
         /** @enum {string} */
         ResourceKind: "hypervisor" | "vm" | "image" | "network" | "volume" | "security_group";
+        /** @enum {string} */
+        VMStatus: "running" | "stopped" | "paused" | "building" | "error" | "unknown";
         Resource: {
             providerId: components["schemas"]["EntityId"];
             kind: components["schemas"]["ResourceKind"];
@@ -711,6 +716,10 @@ export interface components {
             /** Format: password */
             password: string;
         };
+        LogoutRequest: {
+            /** @description The session to end, as reported by sign-in or /auth/me. */
+            sessionId: string;
+        };
         /** @enum {string} */
         Role: "admin" | "operator" | "viewer";
         RoleBinding: {
@@ -720,6 +729,8 @@ export interface components {
         };
         Me: {
             username: string;
+            /** @description Names the current session so that sign-out can target it. It is not a credential, and the session token cannot be derived from it. */
+            sessionId: string;
             roles: components["schemas"]["RoleBinding"][];
         };
         /** @example os-jkt */
@@ -1052,12 +1063,15 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogoutRequest"];
+            };
+        };
         responses: {
             /** @description Signed out */
             204: {
                 headers: {
-                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -1501,6 +1515,15 @@ export interface operations {
                 /** @description Only resources of providers in this site. */
                 siteId?: components["schemas"]["EntityId"];
                 arch?: "amd64" | "arm64" | "unknown";
+                /** @description Only resources with this normalized status (VM statuses). */
+                status?: components["schemas"]["VMStatus"];
+                /**
+                 * @description Search across all authorized resources before pagination. Matches
+                 *     a case-insensitive substring of `name`, an exact `externalId`, or
+                 *     an exact IP address in `spec.ipAddresses` (including secondary and
+                 *     IPv6 addresses, case-insensitive).
+                 */
+                q?: string;
                 includeOrphaned?: boolean;
                 limit?: number;
                 /** @description Opaque cursor from a previous page's `nextCursor`. */
